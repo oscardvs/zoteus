@@ -20,7 +20,20 @@ export interface ListResult<T = any> {
   data: T[];
   totalResults: number;
   lastModifiedVersion: number;
+  /**
+   * Set only when the search ran in a different quick-search mode than it was asked for:
+   * the cloud has no `fields` mode, so the router answers one there with `everything`
+   * (#127).
+   */
+  qmode?: QuickSearchMode;
 }
+
+/**
+ * Zotero's quick-search modes, the `quicksearch-<mode>` conditions of its own search box.
+ * The Web API documents and accepts the first two and answers 400 to `fields`; the desktop
+ * local API passes any mode straight into the condition, so it takes all three (#127).
+ */
+export type QuickSearchMode = 'titleCreatorYear' | 'fields' | 'everything';
 
 /** A `?format=versions` response: object keys mapped to their versions, plus the headers. */
 export interface VersionsResult {
@@ -59,7 +72,7 @@ export type WriteObserver = (
 
 export interface ItemQuery {
   q?: string;
-  qmode?: 'titleCreatorYear' | 'everything';
+  qmode?: QuickSearchMode;
   /** Zotero's filter syntax; several values are ANDed, as repeated parameters. */
   itemType?: string | string[];
   /**

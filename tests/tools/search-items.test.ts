@@ -53,22 +53,70 @@ describe('zotero_search_items', () => {
     );
   });
 
-  it('auto-broadens to everything mode when the default search is empty', async () => {
+  it('auto-broadens to fields mode first when the default search is empty (#127)', async () => {
     const router = vi
       .fn()
       .mockResolvedValueOnce({ data: [], totalResults: 0, lastModifiedVersion: 10 })
       .mockResolvedValueOnce({ data: [sampleItem], totalResults: 1, lastModifiedVersion: 10 });
-    const res = await searchItems.handler({ q: 'acados' }, ctx(router));
+    const res = await searchItems.handler({ q: 'NOU 2012' }, ctx(router));
     expect(router).toHaveBeenCalledTimes(2);
-    expect(router).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: 'acados', qmode: 'everything' }),
-    );
+    expect(router).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'NOU 2012', qmode: 'fields' }));
+    expect(res.structuredContent?.broadened).toBe(true);
+    expect(res.structuredContent?.qmode).toBe('fields');
+    const text = (res.content ?? []).map((c: { text: string }) => c.text).join('\n');
+    expect(text).toMatch(/other fields, tags, notes or annotations/i);
+    expect(text).toMatch(/full text not searched/i);
+  });
+
+  it('broadens on to everything mode when fields mode is empty too', async () => {
+    const router = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [], totalResults: 0, lastModifiedVersion: 10 })
+      .mockResolvedValueOnce({ data: [], totalResults: 0, lastModifiedVersion: 10 })
+      .mockResolvedValueOnce({ data: [sampleItem], totalResults: 1, lastModifiedVersion: 10 });
+    const res = await searchItems.handler({ q: 'acados' }, ctx(router));
+    expect(router.mock.calls.map((c: any[]) => c[0].qmode)).toEqual([undefined, 'fields', 'everything']);
     const items = res.structuredContent?.items as any[];
     expect(items).toHaveLength(1);
     expect(res.structuredContent?.broadened).toBe(true);
     expect(res.structuredContent?.qmode).toBe('everything');
     const text = (res.content ?? []).map((c: { text: string }) => c.text).join('\n');
     expect(text).toMatch(/full-text match/i);
+  });
+
+  it('stops after one retry where fields already ran as everything (the cloud)', async () => {
+    const router = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [], totalResults: 0, lastModifiedVersion: 10 })
+      .mockResolvedValueOnce({ data: [], totalResults: 0, lastModifiedVersion: 10, qmode: 'everything' });
+    const res = await searchItems.handler({ q: 'acados' }, ctx(router));
+    expect(router).toHaveBeenCalledTimes(2);
+    expect(res.structuredContent?.qmode).toBe('everything');
+    const text = (res.content ?? []).map((c: { text: string }) => c.text).join('\n');
+    expect(text).toMatch(/not conclusive evidence of absence/i);
+  });
+
+  it('passes an explicit fields mode through and does not broaden it', async () => {
+    const router = vi.fn(async () => ({ data: [], totalResults: 0, lastModifiedVersion: 0 }));
+    const res = await searchItems.handler({ q: '"Prop." "171 L"', qmode: 'fields' }, ctx(router));
+    expect(router).toHaveBeenCalledTimes(1);
+    expect(router).toHaveBeenCalledWith(expect.objectContaining({ qmode: 'fields' }));
+    expect(res.structuredContent?.qmode).toBe('fields');
+    const text = (res.content ?? []).map((c: { text: string }) => c.text).join('\n');
+    expect(text).toMatch(/full text was not searched/i);
+  });
+
+  it('says so when the cloud ran fields as everything', async () => {
+    const router = vi.fn(async () => ({ data: [sampleItem], totalResults: 1, lastModifiedVersion: 0, qmode: 'everything' }));
+    const res = await searchItems.handler({ q: 'x', qmode: 'fields' }, ctx(router));
+    expect(res.structuredContent?.qmode).toBe('everything');
+    const text = (res.content ?? []).map((c: { text: string }) => c.text).join('\n');
+    expect(text).toMatch(/no "fields" mode/);
+  });
+
+  it('accepts fields in the schema', () => {
+    expect(searchItems.inputSchema.qmode.safeParse('fields').success).toBe(true);
+    expect(searchItems.inputSchema.qmode.safeParse('all').success).toBe(false);
   });
 
   it('does not broaden when the caller pinned a qmode', async () => {
@@ -101,7 +149,7 @@ describe('zotero_search_items', () => {
   it('broadens then reports not-conclusive when full text is also empty', async () => {
     const router = vi.fn(async () => ({ data: [], totalResults: 0, lastModifiedVersion: 0 }));
     const res = await searchItems.handler({ q: 'enrico' }, ctx(router));
-    expect(router).toHaveBeenCalledTimes(2);
+    expect(router).toHaveBeenCalledTimes(3);
     expect(res.structuredContent?.broadened).toBe(true);
     const text = (res.content ?? []).map((c: { text: string }) => c.text).join('\n');
     expect(text).toMatch(/not conclusive evidence of absence/i);
