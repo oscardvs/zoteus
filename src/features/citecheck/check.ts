@@ -1,4 +1,4 @@
-import type { LibraryRef } from '../../api/web-client.js';
+import type { LibraryRef, QuickSearchMode } from '../../api/web-client.js';
 import type { ToolContext } from '../../registry/registry.js';
 import { BbtClient } from '../../api/bbt-client.js';
 import { loopbackFetch } from '../../api/loopback-fetch.js';
@@ -135,7 +135,7 @@ class Resolver {
     return hit;
   }
 
-  private async search(q: string, qmode: 'titleCreatorYear' | 'everything', limit = 50): Promise<any[]> {
+  private async search(q: string, qmode: QuickSearchMode, limit = 50): Promise<any[]> {
     const res = await this.ctx.router.searchItems({ q, qmode, top: true, limit, library: this.lib });
     return ((res as any)?.data ?? []).filter((i: any) => !NOT_CITABLE.has((i?.data ?? i)?.itemType));
   }

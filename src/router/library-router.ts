@@ -323,6 +323,15 @@ export class LibraryRouter {
   async searchItems(query: ItemQuery & ReadOpts = {}): Promise<ListResult> {
     const { library, backend, ...rest } = query;
     const lib = library ?? this.defaultLibrary();
+    // The cloud refuses `qmode=fields` with a 400 ("Invalid 'qmode' value", measured
+    // 2026-12-06), so a library it serves is searched in `everything`, the closest mode it
+    // has, and the result says which mode ran. It is not the same search: the cloud's
+    // `everything` adds notes and full text but does not reach every field (measured the
+    // same day: an item's DOI matched nothing there in either mode, its title word did).
+    if (rest.qmode === 'fields' && !(await this.route(lib, backend))) {
+      const result = await this.searchItems({ ...query, qmode: 'everything' });
+      return { ...result, qmode: 'everything' };
+    }
     const q: ItemQuery = {
       ...rest,
       tag: splitConjunction(rest.tag),

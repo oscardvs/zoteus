@@ -343,3 +343,28 @@ describe('LibraryRouter refuses malformed item keys (#128)', () => {
     expect(web.listItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ itemKey: 'QKYXUHSU' }));
   });
 });
+
+/** #127: the cloud answers `qmode=fields` with a 400, the desktop takes it. */
+describe('LibraryRouter qmode fields (#127)', () => {
+  it('sends fields to the desktop as asked', async () => {
+    const { router, local } = makeRouter({ local: 'auto', localApi: true });
+    const res = await router.searchItems({ q: 'NOU', qmode: 'fields' });
+    expect(local.listItems).toHaveBeenCalledWith(expect.objectContaining({ qmode: 'fields' }), expect.anything());
+    expect(res.qmode).toBeUndefined();
+  });
+
+  it('runs fields as everything on the cloud and says so', async () => {
+    const { router, web } = makeRouter({ local: 'off', localApi: false });
+    const res = await router.searchItems({ q: 'NOU', qmode: 'fields' });
+    expect(web.listItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ qmode: 'everything' }));
+    expect(web.listItems).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ qmode: 'fields' }));
+    expect(res.qmode).toBe('everything');
+  });
+
+  it('leaves the other modes alone on the cloud', async () => {
+    const { router, web } = makeRouter({ local: 'off', localApi: false });
+    const res = await router.searchItems({ q: 'NOU', qmode: 'everything' });
+    expect(web.listItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ qmode: 'everything' }));
+    expect(res.qmode).toBeUndefined();
+  });
+});
