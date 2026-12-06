@@ -257,10 +257,10 @@ describe('zotero_index async build', () => {
 
   it('indexes attachment bodies with fulltext:true and reports the cost up front', async () => {
     const attachments = [
-      { key: 'ATT1', data: { key: 'ATT1', itemType: 'attachment', parentItem: 'K1' } },
-      { key: 'ATT2', data: { key: 'ATT2', itemType: 'attachment', parentItem: 'K2' } },
+      { key: 'ATTAAAA2', data: { key: 'ATTAAAA2', itemType: 'attachment', parentItem: 'K1' } },
+      { key: 'ATTAAAA3', data: { key: 'ATTAAAA3', itemType: 'attachment', parentItem: 'K2' } },
     ];
-    const text = { ATT1: 'diffusion schedules under a cosine noise budget. '.repeat(30) };
+    const text = { ATTAAAA2: 'diffusion schedules under a cosine noise budget. '.repeat(30) };
     const search = new MemorySearchIndex({ embedder: null, logger: silentLogger });
     const ctx = makeCtx(search, makeLibrary(3), { attachments, text });
 

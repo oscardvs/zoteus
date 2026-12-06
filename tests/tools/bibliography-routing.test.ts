@@ -134,8 +134,8 @@ describe('item-key bibliography reads follow the library route (#64)', () => {
   it('serves a group the desktop holds from the desktop, for both tools', async () => {
     const { ctx, webUrls, localUrls } = harness({ localGroupIds: [777] });
     const group = { library_type: 'group', library_id: 777 };
-    await bibliography.handler({ item_keys: ['K1'], style: 'apa', ...group }, ctx);
-    await formatBib.handler({ item_keys: ['K1'], ...group }, ctx);
+    await bibliography.handler({ item_keys: ['ITEMKEY2'], style: 'apa', ...group }, ctx);
+    await formatBib.handler({ item_keys: ['ITEMKEY2'], ...group }, ctx);
     expect(webUrls).toEqual([]);
     expect(localUrls.map(pathOf)).toEqual(['/api/groups/777/items', '/api/groups/777/items/top']);
     expect(paramsOf(localUrls[0]).get('format')).toBe('bib');
@@ -148,10 +148,10 @@ describe('item-key bibliography reads follow the library route (#64)', () => {
     const { ctx, webUrls, localUrls } = harness({ key: 'KEY', localGroupIds: [777] });
     const group = { library_type: 'group', library_id: 999 };
     const res = await bibliography.handler(
-      { item_keys: ['K1'], style: 'apa', locale: 'de-DE', ...group },
+      { item_keys: ['ITEMKEY2'], style: 'apa', locale: 'de-DE', ...group },
       ctx,
     );
-    await formatBib.handler({ item_keys: ['K1'], ...group }, ctx);
+    await formatBib.handler({ item_keys: ['ITEMKEY2'], ...group }, ctx);
     expect(res.content[0].text).toBe(BIB);
     expect(localUrls).toEqual([]);
     expect(webUrls.map(pathOf)).toEqual(['/groups/999/items', '/groups/999/items']);
@@ -181,7 +181,7 @@ describe('item-key bibliography reads follow the library route (#64)', () => {
       'failed with status code 404)';
     const { ctx } = harness({ localAnswer: () => new Response(reason, { status: 400 }) });
     await expect(
-      bibliography.handler({ item_keys: ['K1'], style: 'not-a-style' }, ctx),
+      bibliography.handler({ item_keys: ['ITEMKEY2'], style: 'not-a-style' }, ctx),
     ).rejects.toThrow(/Invalid style: not-a-style/);
   });
 });

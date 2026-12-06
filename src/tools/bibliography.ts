@@ -72,6 +72,17 @@ const bibliography: ToolDefinition = {
           `child item (an attachment or a note), which has no bibliography entry of its own. Check a key with ` +
           `zotero_get_item, and cite the parent item's key rather than a child's.`
         : undefined;
+    // More entries than keys means Zotero did not apply the key filter, which is how a
+    // malformed key used to come back as the whole library (#128). The keys are checked
+    // before the request now, so this should not happen; if it does, it is an error rather
+    // than a bibliography of items nobody asked for.
+    if (missing < 0) {
+      throw new Error(
+        `Zotero rendered ${entryCount} entries for ${requestedCount} requested key(s) from ${libraryLabel(lib)}, so it ` +
+          'did not restrict the bibliography to those keys. Nothing is returned rather than items that were not asked ' +
+          'for. Check each key with zotero_get_item.',
+      );
+    }
     return {
       content: [
         { type: 'text', text: entryCount > 0 ? text : '(empty bibliography)' },
