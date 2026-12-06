@@ -1562,8 +1562,9 @@ export function createEmbeddingProvider(config: ZoteusConfig, logger?: Logger): 
       }
       // Under Electron the batch is capped, because a single pipeline call big enough to
       // need a gigabyte in one block is refused by Chromium's allocator and takes the
-      // process down with it (#37; see electron.ts). Off Electron this is the configured
-      // value unchanged.
+      // process down with it (#37; see electron.ts). Under a memory limit below 4 GiB the
+      // default is lowered for the same peak, which the kernel answers with SIGKILL (#129).
+      // Elsewhere this is the configured value unchanged.
       const localBatchNotice = localEmbedBatchNotice(config.embedBatchSize);
       if (localBatchNotice) logger?.info(localBatchNotice);
       return {

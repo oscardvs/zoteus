@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } 
 import { MemorySearchIndex } from '../../src/features/search/index-manager.js';
 import { plantTransformersStub, type TransformersStub } from '../fixtures/transformers-stub.js';
 import {
+  CONSTRAINED_LOCAL_EMBED_BATCH,
+  CONSTRAINED_MEMORY_BYTES,
   ELECTRON_LOCAL_EMBED_BATCH,
   electronVersion,
   localEmbedBatchNotice,
@@ -67,12 +69,12 @@ async function finished(search: MemorySearchIndex): Promise<void> {
 describe('localEmbedBatchSize', () => {
   it('changes nothing on a standalone Node', () => {
     expect(electronVersion({})).toBeUndefined();
-    expect(localEmbedBatchSize(undefined, {})).toBeUndefined();
-    expect(localEmbedBatchSize(32, {})).toBe(32);
-    expect(localEmbedBatchSize(256, {})).toBe(256);
+    expect(localEmbedBatchSize(undefined, {}, 0)).toBeUndefined();
+    expect(localEmbedBatchSize(32, {}, 0)).toBe(32);
+    expect(localEmbedBatchSize(256, {}, 0)).toBe(256);
     // An empty marker is not a version: a host that substitutes a blank string must not be
     // read as "this is Electron".
-    expect(localEmbedBatchSize(256, { electron: '  ' })).toBe(256);
+    expect(localEmbedBatchSize(256, { electron: '  ' }, 0)).toBe(256);
   });
 
   it('caps the default batch under Electron', () => {
@@ -89,9 +91,44 @@ describe('localEmbedBatchSize', () => {
   });
 });
 
+describe('localEmbedBatchSize under a memory limit (#129)', () => {
+  const MB = 1024 * 1024;
+
+  it('lowers the default under a small limit', () => {
+    // The reported case: systemd MemoryMax=1200M, where batch 32 peaked at ~1.3 GB RSS and
+    // was OOM-killed, and batch 8 peaked at 641 MB and finished.
+    expect(localEmbedBatchSize(undefined, {}, 1200 * MB)).toBe(CONSTRAINED_LOCAL_EMBED_BATCH);
+    expect(CONSTRAINED_LOCAL_EMBED_BATCH).toBe(8);
+  });
+
+  it('keeps an operator\'s own batch size under a limit', () => {
+    expect(localEmbedBatchSize(32, {}, 1200 * MB)).toBe(32);
+    expect(localEmbedBatchSize(4, {}, 1200 * MB)).toBe(4);
+  });
+
+  it('leaves the default alone under a large limit or none', () => {
+    expect(localEmbedBatchSize(undefined, {}, CONSTRAINED_MEMORY_BYTES)).toBeUndefined();
+    expect(localEmbedBatchSize(undefined, {}, 16 * 1024 * MB)).toBeUndefined();
+    expect(localEmbedBatchSize(undefined, {}, 0)).toBeUndefined();
+  });
+
+  it('still applies the Electron ceiling to an explicit setting under a limit', () => {
+    expect(localEmbedBatchSize(64, { electron: '42.10.0' }, 1200 * MB)).toBe(ELECTRON_LOCAL_EMBED_BATCH);
+  });
+
+  it('says why the default changed, and how to override it', () => {
+    const notice = localEmbedBatchNotice(undefined, {}, 1200 * MB)!;
+    expect(notice).toContain('1200 MB memory limit');
+    expect(notice).toContain('ZOTEUS_EMBED_BATCH_SIZE');
+    expect(notice).toContain('#129');
+    expect(localEmbedBatchNotice(32, {}, 1200 * MB)).toBeUndefined();
+    expect(localEmbedBatchNotice(undefined, {}, 0)).toBeUndefined();
+  });
+});
+
 describe('localEmbedBatchNotice', () => {
   it('says nothing when the cap is invisible', () => {
-    expect(localEmbedBatchNotice(32, {})).toBeUndefined();
+    expect(localEmbedBatchNotice(32, {}, 0)).toBeUndefined();
     expect(localEmbedBatchNotice(4, { electron: '42.10.0' })).toBeUndefined();
   });
 

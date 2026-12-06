@@ -48,6 +48,19 @@ function readMeminfo(): { memTotal: number; memAvailable: number; swapFree: numb
 }
 
 /**
+ * The memory limit this process runs under, in bytes, or 0 when there is none.
+ *
+ * A cgroup limit (a systemd `MemoryMax`, a container's `--memory`) as Node reports it.
+ * Without one Node answers with the host's memory, or with a figure far above it (an
+ * unlimited cgroup reads as 2^63 rounded to a page), so only a limit below the host's RAM
+ * counts: anything else would not be what kills the process.
+ */
+export function containerMemoryLimit(): number {
+  const limit = typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
+  return limit > 0 && limit < totalmem() ? limit : 0;
+}
+
+/**
  * Read the headroom now.
  *
  * A container limit wins when there is one, because the system figures inside a container
@@ -60,16 +73,15 @@ function readMeminfo(): { memTotal: number; memAvailable: number; swapFree: numb
  * swap in use) must not be stopped for using it.
  */
 export function memoryHeadroom(): MemoryHeadroom {
-  const host = totalmem();
-  const limit = typeof process.constrainedMemory === 'function' ? process.constrainedMemory() : 0;
-  if (limit > 0 && limit < host) {
+  const limit = containerMemoryLimit();
+  if (limit > 0) {
     return { availableBytes: Math.max(0, limit - process.memoryUsage.rss()), totalBytes: limit, source: 'cgroup' };
   }
   const info = readMeminfo();
   if (info) {
     return { availableBytes: info.memAvailable + info.swapFree, totalBytes: info.memTotal, source: 'meminfo' };
   }
-  return { availableBytes: freemem(), totalBytes: host, source: 'os' };
+  return { availableBytes: freemem(), totalBytes: totalmem(), source: 'os' };
 }
 
 /**
