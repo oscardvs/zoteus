@@ -12,6 +12,7 @@ import type {
 import type { LocalApiClient, SyncObjectType } from '../api/local-client.js';
 import type { VersionBackend } from '../features/search/backend.js';
 import { PendingCloudWrites, type PendingWrite } from './pending-writes.js';
+import { normalizeItemKeyParam, normalizeItemKeys } from '../api/item-keys.js';
 
 /** The largest page either API serves for /collections. */
 const COLLECTION_PAGE = 100;
@@ -322,7 +323,14 @@ export class LibraryRouter {
   async searchItems(query: ItemQuery & ReadOpts = {}): Promise<ListResult> {
     const { library, backend, ...rest } = query;
     const lib = library ?? this.defaultLibrary();
-    const q: ItemQuery = { ...rest, tag: splitConjunction(rest.tag), itemType: splitConjunction(rest.itemType) };
+    const q: ItemQuery = {
+      ...rest,
+      tag: splitConjunction(rest.tag),
+      itemType: splitConjunction(rest.itemType),
+      // A malformed key is dropped by both APIs, which then answer with the whole library
+      // (#128), so it is refused here, before any request.
+      ...(rest.itemKey !== undefined ? { itemKey: normalizeItemKeyParam(rest.itemKey) } : {}),
+    };
     // `top` combined with an `itemType` filter is a shape neither API answers the way the
     // tool promises, so Zoteus works it out itself (#79).
     if (q.top && q.itemType) return this.topLevelItemsOfType(lib, backend, q);
@@ -624,6 +632,8 @@ export class LibraryRouter {
   ): Promise<string> {
     const { library, backend, ...rest } = params;
     const lib = library ?? this.defaultLibrary();
+    // Refused rather than sent: Zotero exports the whole library for a malformed key (#128).
+    if (rest.itemKey) rest.itemKey = normalizeItemKeys(rest.itemKey);
     if (await this.route(lib, backend)) return this.local!.exportItems(rest, lib);
     return this.web.exportItems(lib, rest);
   }
@@ -639,7 +649,9 @@ export class LibraryRouter {
   ): Promise<string> {
     const { library, backend, ...rest } = opts;
     const lib = library ?? this.defaultLibrary();
-    if (await this.route(lib, backend)) return this.local!.getBibliography(itemKeys, rest, lib);
-    return this.web.getBibliography(lib, itemKeys, rest);
+    // Refused rather than sent: Zotero renders the whole library for a malformed key (#128).
+    const keys = normalizeItemKeys(itemKeys);
+    if (await this.route(lib, backend)) return this.local!.getBibliography(keys, rest, lib);
+    return this.web.getBibliography(lib, keys, rest);
   }
 }

@@ -288,10 +288,10 @@ describe('LibraryRouter', () => {
     const held = makeRouter({ local: 'auto', localApi: true, localGroupIds: [999] });
     const { router, web, local } = held;
     const opts = { style: 'apa', locale: 'fr-FR', linkwrap: true };
-    expect(await router.getBibliography(['K1'], opts)).toBe('<div>LOCAL BIB</div>');
-    expect(local.getBibliography).toHaveBeenCalledWith(['K1'], opts, defaultUserLib);
+    expect(await router.getBibliography(['ITEMKEY2'], opts)).toBe('<div>LOCAL BIB</div>');
+    expect(local.getBibliography).toHaveBeenCalledWith(['ITEMKEY2'], opts, defaultUserLib);
     const lib = { type: 'group' as const, id: 999 };
-    const query = { format: 'csljson', itemKey: ['K1'], limit: 100 };
+    const query = { format: 'csljson', itemKey: ['ITEMKEY2'], limit: 100 };
     expect(await router.exportItems({ ...query, library: lib })).toBe('[]');
     expect(local.exportItems).toHaveBeenCalledWith(query, lib);
     expect(web.getBibliography).not.toHaveBeenCalled();
@@ -301,12 +301,45 @@ describe('LibraryRouter', () => {
   it('keeps bibliographies and exports on the cloud for a group the desktop lacks', async () => {
     const { router, web, local } = makeRouter({ local: 'auto', localApi: true, localGroupIds: [] });
     const lib = { type: 'group' as const, id: 999 };
-    const bib = await router.getBibliography(['K1'], { library: lib, style: 'apa' });
+    const bib = await router.getBibliography(['ITEMKEY2'], { library: lib, style: 'apa' });
     expect(bib).toBe('<div>CLOUD BIB</div>');
-    expect(web.getBibliography).toHaveBeenCalledWith(lib, ['K1'], { style: 'apa' });
+    expect(web.getBibliography).toHaveBeenCalledWith(lib, ['ITEMKEY2'], { style: 'apa' });
     expect(await router.exportItems({ format: 'bibtex', library: lib })).toBe('{"items":[]}');
     expect(web.exportItems).toHaveBeenCalledWith(lib, { format: 'bibtex' });
     expect(local.getBibliography).not.toHaveBeenCalled();
     expect(local.exportItems).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * #128: both APIs drop a malformed `itemKey` and answer with the whole library, so the
+ * router refuses one before any request is made, on either route.
+ */
+describe('LibraryRouter refuses malformed item keys (#128)', () => {
+  for (const route of [
+    { name: 'desktop', opts: { local: 'auto', localApi: true } },
+    { name: 'cloud', opts: { local: 'off', localApi: false } },
+  ] as const) {
+    it(`never sends one to the ${route.name}`, async () => {
+      const { router, web, local } = makeRouter(route.opts as any);
+      await expect(router.exportItems({ format: 'bibtex', itemKey: ['K1'] })).rejects.toThrow(/not a Zotero item key/);
+      await expect(router.getBibliography(['collier2011'])).rejects.toThrow(/"collier2011"/);
+      await expect(router.searchItems({ itemKey: 'QKYXUHSU,Q3992UV' })).rejects.toThrow(/"Q3992UV"/);
+      for (const client of [web, local]) {
+        expect(client.exportItems).not.toHaveBeenCalled();
+        expect(client.getBibliography).not.toHaveBeenCalled();
+        expect(client.listItems).not.toHaveBeenCalled();
+      }
+    });
+  }
+
+  it('upper-cases a lowercased key instead of letting it widen to the whole library', async () => {
+    const { router, web } = makeRouter({ local: 'off', localApi: false });
+    await router.getBibliography(['qkyxuhsu']);
+    expect(web.getBibliography).toHaveBeenCalledWith(expect.anything(), ['QKYXUHSU'], {});
+    await router.exportItems({ format: 'csljson', itemKey: ['qkyxuhsu'], limit: 1 });
+    expect(web.exportItems).toHaveBeenCalledWith(expect.anything(), { format: 'csljson', itemKey: ['QKYXUHSU'], limit: 1 });
+    await router.searchItems({ itemKey: 'qkyxuhsu' });
+    expect(web.listItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ itemKey: 'QKYXUHSU' }));
   });
 });
