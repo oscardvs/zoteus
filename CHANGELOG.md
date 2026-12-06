@@ -4,6 +4,42 @@ All notable changes to Zoteus are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.26.0] - 2026-12-06
+
+### Added
+- **`zotero_search_items` takes `qmode: "fields"` (#127).** Zotero's "All Fields & Tags"
+  search: every item field, tag, note and annotation, but not attachment full text, so a
+  miss is cheap where `everything` scans the whole full-text index (0.30 s against 30.1 s
+  for the same miss on a 10,000-item desktop library, as reported). An empty default-mode
+  search now retries in `fields` first and in `everything` only if that is empty too. The
+  cloud Web API has no `fields` mode and answers 400 to it, so there it runs as
+  `everything` and the response's `qmode` says so; the cloud's `everything` does not search
+  every field (a DOI is not matched), and the tool says a miss there is not conclusive.
+- **An index job stops itself before the system kills it for memory (#105).** A guard
+  samples free memory every 2 s during a build or update and stops the job like
+  `action:"stop"` below `ZOTEUS_INDEX_MIN_FREE_MB` (default 5% of RAM, 128 MB to 1 GB, on
+  Linux; 0 turns it off). The job keeps what it saved and the same action continues it. A
+  job is refused before it starts when memory is already under the floor.
+
+### Fixed
+- **A malformed item key no longer returns the whole library (#128).** Both Zotero APIs
+  ignore an `itemKey` value that is not a valid key and answer as if there were no filter,
+  so `zotero_export`, `zotero_bibliography` and `zotero_format_bibliography` rendered
+  unrelated items with no error, and `zotero_word_document` cited the wrong paper for
+  `[[cite:K1]]`. Keys are now checked before the request: a lowercase key is upper-cased,
+  anything outside Zotero's key alphabet (digits 2-9 and capital letters other than O) is
+  refused with the bad keys named.
+- **Local embedding under a small memory limit (#129).** Under a container or systemd
+  memory limit below 4 GiB, the local embedder's default batch is 8 passages instead of
+  32: at 32 a full-text build under a 1.2 GB limit was killed by the kernel before the
+  memory guard could stop it. An explicit `ZOTEUS_EMBED_BATCH_SIZE` is still honoured.
+- **The end of a build and update backfills no longer freeze the server.** A 5,000-item
+  full-text build ended with the server answering nobody for 184 s while it rebuilt
+  derived state; that work now runs in 20 ms slices, and update backfills no longer
+  rescan the whole passages table every round. Measured over a synthetic 117,636-passage
+  library: worst build stall 2,990 ms to 592 ms, a 102,636-passage backfill 113.6 s to
+  14.8 s.
+
 ## [1.25.3] - 2026-11-22
 
 ### Fixed
