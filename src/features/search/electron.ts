@@ -48,6 +48,7 @@
  */
 
 import { DEFAULT_EMBED_BATCH_SIZE } from './limits.js';
+import { containerMemoryLimit } from './memory-watch.js';
 
 /**
  * The shape of `process.versions` these functions need. Its own type declares only the
@@ -87,47 +88,87 @@ export function electronVersion(versions: RuntimeVersions = runtimeVersions()): 
 export const ELECTRON_LOCAL_EMBED_BATCH = 8;
 
 /**
+ * Passages per local-embedder call by default under a memory limit, and the limit below
+ * which that default applies.
+ *
+ * #129: under systemd `MemoryMax=1200M` a full-text build at the default 32 was killed by
+ * the kernel two seconds in, before the memory watch's next sample (it samples every 2 s,
+ * and one pipeline call takes its ~400 MB attention tensor in one block). Measured outside
+ * any limit on that build, two runs each: batch 32 peaked at 1,296 and 1,292 MB RSS, batch
+ * 8 at 641 MB both times, in the same 6.2 to 6.6 s. So 8 fits a 1.2 GB limit at no cost in
+ * speed, and 32 cannot fit it at all.
+ *
+ * 4 GiB is about three times the measured peak at 32. Above it the default stays 32: a
+ * large container loses throughput for nothing. Below it the limit, not the allocator, is
+ * what the batch must fit, and a 1 to 2 GB limit is the shape of a small VPS or a systemd
+ * unit someone sized by hand.
+ */
+export const CONSTRAINED_LOCAL_EMBED_BATCH = 8;
+export const CONSTRAINED_MEMORY_BYTES = 4 * 1024 * 1024 * 1024;
+
+/**
  * Passages the local embedder may hand the pipeline in one call, given what the user asked
  * for.
  *
- * Only the LOCAL provider is capped, and only under Electron. An API provider's batch is an
- * HTTP request body: it allocates nothing large in this process, its own ceiling is the
- * provider's token limit, and shrinking it would only multiply requests and spend.
+ * Only the LOCAL provider is affected. An API provider's batch is an HTTP request body: it
+ * allocates nothing large in this process, its own ceiling is the provider's token limit,
+ * and shrinking it would only multiply requests and spend.
  *
- * A user who set `ZOTEUS_EMBED_BATCH_SIZE` lower than the cap keeps their number: the cap
- * is a ceiling, not a target. One who set it higher loses it here, on purpose. The setting
- * exists to tune throughput, and there is no throughput past a process that has died.
+ * Under Electron the cap is a ceiling on any setting. A user who set
+ * `ZOTEUS_EMBED_BATCH_SIZE` lower keeps their number; one who set it higher loses it here,
+ * on purpose: Chromium's allocator kills the process on a refusal whatever the machine has
+ * free, and there is no throughput past a process that has died.
+ *
+ * Under a memory limit below CONSTRAINED_MEMORY_BYTES only the DEFAULT drops to 8. An
+ * operator who set both the limit and a batch size chose the pair, and the batch that fits
+ * depends on passage length, which they can measure and this cannot; their number stands.
+ * `limitBytes` is injectable for tests; it is the live cgroup limit otherwise.
  */
 export function localEmbedBatchSize(
   configured: number | undefined,
   versions: RuntimeVersions = runtimeVersions(),
+  limitBytes: number = containerMemoryLimit(),
 ): number | undefined {
-  if (!electronVersion(versions)) return configured;
-  return Math.min(configured ?? DEFAULT_EMBED_BATCH_SIZE, ELECTRON_LOCAL_EMBED_BATCH);
+  if (electronVersion(versions)) return Math.min(configured ?? DEFAULT_EMBED_BATCH_SIZE, ELECTRON_LOCAL_EMBED_BATCH);
+  if (configured === undefined && underSmallMemoryLimit(limitBytes)) return CONSTRAINED_LOCAL_EMBED_BATCH;
+  return configured;
+}
+
+function underSmallMemoryLimit(limitBytes: number): boolean {
+  return limitBytes > 0 && limitBytes < CONSTRAINED_MEMORY_BYTES;
 }
 
 /**
  * The line to log when the cap actually changed something, or undefined when it did not.
  *
- * Said out loud because it silently changes a number the user set, and because a desktop
- * user reading a slower build than they configured has no other way to learn why. Nothing
- * is logged when the cap is invisible, which is every run outside Electron and every run
- * whose configured batch was already small enough.
+ * Said out loud because it changes a number the user set or expects, and because someone
+ * reading a slower build than they configured has no other way to learn why. Nothing is
+ * logged when the cap is invisible, which is every run outside Electron and outside a small
+ * memory limit, and every run whose configured batch was already small enough.
  */
 export function localEmbedBatchNotice(
   configured: number | undefined,
   versions: RuntimeVersions = runtimeVersions(),
+  limitBytes: number = containerMemoryLimit(),
 ): string | undefined {
-  const version = electronVersion(versions);
-  if (!version) return undefined;
-  const effective = localEmbedBatchSize(configured, versions);
+  const effective = localEmbedBatchSize(configured, versions, limitBytes);
   const asked = configured ?? DEFAULT_EMBED_BATCH_SIZE;
   if (effective === undefined || effective >= asked) return undefined;
+  const version = electronVersion(versions);
+  if (version) {
+    return (
+      `Local embedding batches are capped at ${effective} passages here (asked for ${asked}): this server is ` +
+      `running on Electron ${version}'s Node, where a single pipeline call large enough to need a gigabyte in one ` +
+      'block is refused by Chromium\'s allocator and kills the process outright (#37). The build is a little ' +
+      'slower and produces exactly the same index.'
+    );
+  }
+  const mb = Math.round(limitBytes / (1024 * 1024));
   return (
-    `Local embedding batches are capped at ${effective} passages here (asked for ${asked}): this server is ` +
-    `running on Electron ${version}'s Node, where a single pipeline call large enough to need a gigabyte in one ` +
-    'block is refused by Chromium\'s allocator and kills the process outright (#37). The build is a little ' +
-    'slower and produces exactly the same index.'
+    `Local embedding batches default to ${effective} passages here instead of ${asked}: this process runs under a ` +
+    `${mb} MB memory limit, and one batch of ${asked} full-text passages can need over 1 GB at its peak, faster ` +
+    'than the memory watch can stop a build (#129). The index is exactly the same. Set ZOTEUS_EMBED_BATCH_SIZE ' +
+    'to choose the batch yourself.'
   );
 }
 
