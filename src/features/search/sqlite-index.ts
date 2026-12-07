@@ -68,6 +68,26 @@ export const MAX_MIGRATION_BYTES = 200 * 1024 * 1024;
 const SCHEMA_VERSION = 2;
 
 /**
+ * Indexes `refreshCounts` needs so that opening a large index reads megabytes, not the file.
+ *
+ * Without them every open read most of the database, synchronously: counting the passages
+ * that carry a vector scanned the whole table (884 MB of a 1.1 GB, 190k-passage index), and
+ * listing the items with body text made one table lookup per body passage (757 MB). On a
+ * hosted server short of memory nothing of that stayed cached, so each rebuild of a large
+ * tenant's context blocked every caller for minutes (a 176 s zotero_whoami, 2026-12-07).
+ *
+ * Like `vector_codes`, they add nothing an older build misreads, so no SCHEMA_VERSION bump:
+ * an older build ignores them and SQLite keeps them current on its writes.
+ */
+const LOOKUP_INDEXES: ReadonlyArray<readonly [name: string, ddl: string]> = [
+  // Covers "which items hold body text / own words" without visiting a row.
+  ['passages_source_item', 'CREATE INDEX IF NOT EXISTS passages_source_item ON passages(source, item_key)'],
+  // Partial, one small entry per passage with a vector; its WHERE must stay word for word the
+  // count query's, or the planner cannot use it and the count scans the table again.
+  ['passages_with_vector', 'CREATE INDEX IF NOT EXISTS passages_with_vector ON passages(pid) WHERE vector IS NOT NULL'],
+];
+
+/**
  * How the keyword index tokenizes, in one place because the migration rung has to declare
  * exactly what `createSchema` declares.
  *
@@ -1142,6 +1162,7 @@ export class SqliteSearchIndex extends SearchIndexBase {
         PRIMARY KEY (folded, term)
       ) WITHOUT ROWID;
     `);
+    this.ensureLookupIndexes();
     // Only when the stamp is not already this one. The DDL above is a no-op on an existing
     // schema and takes no lock, but a write does, and every open used to make one: a sibling
     // process holding a long write transaction (an `action:"update"` embedding on the CPU
@@ -1154,6 +1175,50 @@ export class SqliteSearchIndex extends SearchIndexBase {
       | undefined;
     if (stored?.value === stamp) return;
     this.handle.prepare('INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)').run('schemaVersion', stamp);
+  }
+
+  /**
+   * Add whichever `LOOKUP_INDEXES` this database lacks.
+   *
+   * A no-op read on every open once they exist. On an index that predates them it costs one
+   * pass over the passages, once, and that pass is the same one every open was paying until
+   * now. It is a write, and an open must never wait on a sibling process's long write
+   * transaction (see the stamp below), so it runs with the busy timeout at zero, like
+   * `truncateWal`: blocked, the index opens without them and the next open tries again.
+   */
+  private ensureLookupIndexes(): void {
+    const present = new Set(
+      (this.handle.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{ name: string }>).map(
+        (r) => r.name,
+      ),
+    );
+    const missing = LOOKUP_INDEXES.filter(([name]) => !present.has(name));
+    if (!missing.length) return;
+    const started = Date.now();
+    this.handle.exec('PRAGMA busy_timeout = 0');
+    try {
+      for (const [name, ddl] of missing) {
+        try {
+          this.handle.exec(ddl);
+        } catch (e) {
+          if (isCorruptionError(e)) throw e;
+          this.opts.logger?.warn(
+            `Lookup index ${name} was not added to ${this.file} (${e instanceof Error ? e.message : String(e)}); ` +
+              'the index opens without it, more slowly, and the next open tries again.',
+          );
+          return;
+        }
+      }
+    } finally {
+      this.handle.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    }
+    const ms = Date.now() - started;
+    if (ms >= 1000) {
+      this.opts.logger?.info(
+        `Added lookup indexes (${missing.map(([n]) => n).join(', ')}) to ${this.file} in ${(ms / 1000).toFixed(1)}s, ` +
+          'once: later opens of this index no longer read the whole file.',
+      );
+    }
   }
 
   private prepareStatements(): void {
