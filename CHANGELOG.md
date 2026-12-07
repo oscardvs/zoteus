@@ -4,6 +4,19 @@ All notable changes to Zoteus are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.26.1] - 2026-12-07
+
+### Fixed
+- **Opening a large search index no longer reads the whole file.** Every open counted the
+  passages that carry a vector and listed the items with body text, and both took a full
+  pass over the index; the first semantic query then made another. Synchronous, so the
+  server answered nobody meanwhile: on the hosted server a large library's index froze
+  every caller for two to three minutes each time it was reopened. Two lookup indexes now
+  answer both. Measured on a 1.1 GB, 190,000-passage index with a quarter of a CPU and
+  600 MB of memory: opening went from 12.3 s and 1.6 GB read to 0.19 s and 10 MB, and the
+  first search from 7.7 s and 815 MB to 1.5 s and 28 MB. An existing index gets the two
+  indexes on its next open, once, which costs about what one open cost before.
+
 ## [1.26.0] - 2026-12-06
 
 ### Added
