@@ -4,6 +4,7 @@ import { scorePdf } from '../../tools/annotate.js';
 import { escapeHtml } from './markdown.js';
 import { citationHtml, citationPreview, cslItemData, itemUri, userIdFor, type CitedItem, type StoredCitationItem, storedCitationItems } from './citations.js';
 import { NOTE_SCHEMA_VERSION, UNDERLINE_SCHEMA_VERSION, wrapNote } from './note-html.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /**
  * The reader's annotations, gathered per paper: the read behind zotero_annotation_digest and
@@ -166,8 +167,8 @@ export async function digestOf(
   const item: DigestItem = {
     key,
     itemType: data.itemType,
-    title: String(data.title || data.filename || key),
-    citation: cited ? citationPreview(cited.itemData) : String(data.title || data.filename || key),
+    title: String(itemTitle(data) || data.filename || key),
+    citation: cited ? citationPreview(cited.itemData) : String(itemTitle(data) || data.filename || key),
     attachments: [],
     annotations: [],
     ...(cited ? { cited } : {}),

@@ -1,6 +1,7 @@
 import type { ToolContext } from '../../registry/registry.js';
 import type { LibraryRef } from '../../api/web-client.js';
 import { yearKey } from '../resolve/library-census.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /**
  * One crawl of a collection's top-level records, the population every screening view
@@ -70,7 +71,7 @@ export function toReviewRecord(item: any): ReviewRecord | undefined {
     key,
     version: item?.version ?? data.version,
     itemType: String(data.itemType ?? ''),
-    title: typeof data.title === 'string' ? data.title : '',
+    title: itemTitle(data) ?? '',
     abstract: typeof data.abstractNote === 'string' && data.abstractNote.trim() ? data.abstractNote : undefined,
     year: yearKey(data.date) ?? (typeof item?.meta?.parsedDate === 'string' ? item.meta.parsedDate.slice(0, 4) : undefined),
     date: typeof data.date === 'string' && data.date ? data.date : undefined,

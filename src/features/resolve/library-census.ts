@@ -1,5 +1,6 @@
 import type { ToolContext } from '../../registry/registry.js';
 import type { LibraryRef } from '../../api/web-client.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /**
  * Items one census walks before it stops. A census is a full paged crawl of the library,
@@ -190,7 +191,7 @@ function project(it: unknown): CensusEntry | undefined {
   if (!data) return undefined;
   const key = String(data.key ?? (it as any)?.key ?? '');
   if (!key) return undefined;
-  const title = typeof data.title === 'string' ? data.title : undefined;
+  const title = itemTitle(data);
   return {
     key,
     title,

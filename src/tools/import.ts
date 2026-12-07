@@ -46,6 +46,7 @@ import {
 import type { LibraryRef } from '../api/web-client.js';
 import { ZoteroApiError } from '../api/errors.js';
 import { TranslationServerError } from '../features/citation/translation-server.js';
+import { itemTitle } from '../api/item-title.js';
 
 function err(text: string): ToolHandlerResult {
   return { content: [{ type: 'text', text }], isError: true };
@@ -1081,13 +1082,13 @@ async function resolveTreeViewId(ctx: ToolContext, collectionKey: string): Promi
 async function pollImportedItems(ctx: ToolContext, sent: Record<string, unknown>[]): Promise<string[]> {
   const found: string[] = [];
   const deadline = Date.now() + 15_000;
-  const wanted = new Set(sent.map((it) => String(it.title ?? '')));
+  const wanted = new Set(sent.map((it) => itemTitle(it) ?? ''));
   while (wanted.size && Date.now() < deadline) {
     try {
       const res = await ctx.local!.listItems({ sort: 'dateAdded', direction: 'desc', limit: 25 } as any);
       for (const item of res.data) {
         const d = item?.data ?? item;
-        const title = String(d?.title ?? '');
+        const title = itemTitle(d) ?? '';
         if (wanted.has(title)) {
           wanted.delete(title);
           found.push(d.key);

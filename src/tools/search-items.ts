@@ -5,6 +5,7 @@ import { libraryArgs } from './common-args.js';
 import { okLibraryContent, optionalLibrary } from '../registry/registry.js';
 import { refuseUnknownCollection } from './collection-guard.js';
 import type { QuickSearchMode } from '../api/web-client.js';
+import { itemTitle } from '../api/item-title.js';
 
 const MAX_LIMIT = 100;
 
@@ -20,7 +21,7 @@ function project(item: any, detailed: boolean): Record<string, unknown> {
   const base: Record<string, unknown> = {
     key: item.key ?? d.key,
     itemType: d.itemType,
-    title: d.title ?? d.caseName ?? d.subject ?? '(untitled)',
+    title: itemTitle(d) ?? '(untitled)',
     creatorSummary: creatorSummary(d.creators),
     date: d.date,
   };

@@ -20,6 +20,7 @@ import {
   type ItemRecord,
   type MergePlan,
 } from '../features/dedupe/merge-plan.js';
+import { itemTitle } from '../api/item-title.js';
 
 function err(text: string): ToolHandlerResult {
   return { content: [{ type: 'text', text }], isError: true };
@@ -54,8 +55,8 @@ function toChild(item: any, from: string): ChildRecord | undefined {
     version: rec.version,
     itemType: typeof rec.data.itemType === 'string' ? rec.data.itemType : undefined,
     title:
-      typeof rec.data.title === 'string'
-        ? rec.data.title
+      itemTitle(rec.data) !== undefined
+        ? itemTitle(rec.data)
         : typeof rec.data.filename === 'string'
           ? rec.data.filename
           : undefined,
