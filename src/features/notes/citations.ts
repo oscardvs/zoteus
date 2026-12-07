@@ -2,6 +2,7 @@ import type { LibraryRef } from '../../api/web-client.js';
 import type { ToolContext } from '../../registry/registry.js';
 import { SNAPSHOT_TYPES } from '../import/csl-tables.js';
 import { escapeHtml, type CitationRef } from './markdown.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /**
  * Zotero note citations, in the exact shape the note editor writes them (Zotero 10.0.6,
@@ -82,7 +83,8 @@ export function cslItemData(item: any, uri: string): Record<string, unknown> {
   if (own) return own;
   const d = item?.data ?? item ?? {};
   const out: Record<string, unknown> = { id: uri, type: CSL_TYPE_OF.get(d.itemType) ?? 'document' };
-  if (d.title) out.title = d.title;
+  const title = itemTitle(d);
+  if (title) out.title = title;
   const names = (role: string) =>
     (d.creators ?? [])
       .filter((c: any) => (c?.creatorType ?? 'author') === role)

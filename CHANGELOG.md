@@ -4,6 +4,20 @@ All notable changes to Zoteus are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.26.2] - 2026-12-07
+
+### Fixed
+- **Statutes, cases and emails show their title, and can be found by it (#134).** Zotero
+  keeps the title of these three item types in `nameOfAct`, `caseName` and `subject`, and
+  their records carry no `title` field. `zotero_search_items` listed them as "(untitled)",
+  `zotero_get_item` summarised them as "(no title)", and the search index built its text
+  from `title` alone, so a treaty or a judgment could not be found by its name in
+  `zotero_semantic_search`. Citation previews, the import duplicate check, citation
+  checking, tag audit, extraction and evidence tables, related-item suggestions,
+  annotation digests, merge plans and the ChatGPT `search`/`fetch` pair had the same gap.
+  All of them now read the title from whichever field holds it. An index built before
+  this holds no name for such items until it is rebuilt or the item is edited.
+
 ## [1.26.1] - 2026-12-07
 
 ### Fixed

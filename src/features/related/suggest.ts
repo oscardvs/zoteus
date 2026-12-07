@@ -2,6 +2,7 @@ import type { ToolContext } from '../../registry/registry.js';
 import type { LibraryRef } from '../../api/web-client.js';
 import { doiFrom, yearKey } from '../resolve/library-census.js';
 import { libraryUriBase, recordUserId, relatedKeys } from './relations.js';
+import { itemTitle } from '../../api/item-title.js';
 
 const PAGE = 100;
 const SKIP_TYPES = new Set(['note', 'attachment', 'annotation']);
@@ -27,7 +28,7 @@ function project(raw: any, base: string | undefined): ScopeItem | undefined {
   if (!d.itemType || SKIP_TYPES.has(d.itemType) || d.deleted) return undefined;
   return {
     key: raw.key ?? d.key,
-    ...(d.title ? { title: String(d.title) } : {}),
+    ...(itemTitle(d) ? { title: itemTitle(d) } : {}),
     ...(yearKey(d.date) ? { year: yearKey(d.date) } : {}),
     ...(doiFrom(d) ? { doi: doiFrom(d) } : {}),
     related: relatedKeys(d.relations, base),

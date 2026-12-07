@@ -3,6 +3,7 @@ import type { LibraryRef } from '../../api/web-client.js';
 import { yearKey } from '../resolve/library-census.js';
 import { csvField, mdCell, needsFormulaGuard } from '../../tools/evidence-table.js';
 import { EXTRACTION_TAG, checkLabel, formatValue, hasExtractionTag, parseExtractionNote, type ExtractedField, type Extraction } from './record.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /** Notes and items one table reads before it stops; the result says when it stopped. */
 export const MAX_TABLE_NOTES = 5000;
@@ -45,7 +46,7 @@ function labelOf(raw: any): PaperLabel {
   const creator = first ? (first.lastName ?? first.name) : undefined;
   return {
     key: raw?.key ?? d.key,
-    ...(d.title ? { title: String(d.title) } : {}),
+    ...(itemTitle(d) ? { title: itemTitle(d) } : {}),
     ...(creator ? { creator: String(creator) } : {}),
     ...(yearKey(d.date) ? { year: yearKey(d.date) } : {}),
     ...(d.itemType ? { itemType: String(d.itemType) } : {}),

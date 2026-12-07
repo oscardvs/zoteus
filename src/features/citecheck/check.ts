@@ -20,6 +20,7 @@ import {
   type FoundCitation,
 } from './parse.js';
 import { matchQuote, normalizeForMatch, type NormalizedText } from './quotes.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /** A library item as the report names it. */
 export interface ItemSummary {
@@ -84,7 +85,7 @@ const isNotFound = (e: unknown) => (e as { status?: number } | null)?.status ===
 
 function summarize(item: any): ItemSummary {
   const d = item?.data ?? item ?? {};
-  return { key: d.key ?? item?.key, title: String(d.title ?? ''), citation: citationPreview(cslItemData(item, '')) };
+  return { key: d.key ?? item?.key, title: itemTitle(d) ?? '', citation: citationPreview(cslItemData(item, '')) };
 }
 
 function itemYear(item: any): string | undefined {

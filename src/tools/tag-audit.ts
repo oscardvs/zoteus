@@ -14,6 +14,7 @@ import {
   type TagInfo,
   type AuditItem,
 } from '../features/tags/audit.js';
+import { itemTitle } from '../api/item-title.js';
 
 function err(text: string): ToolHandlerResult {
   return { content: [{ type: 'text', text }], isError: true };
@@ -177,7 +178,7 @@ async function listItems(
     for (const it of r.data) {
       const d = it.data ?? it;
       if (d.itemType === 'attachment' || d.itemType === 'note') continue;
-      out.push({ key: it.key ?? d.key, title: d.title, tags: (d.tags ?? []).map((t: any) => t.tag) });
+      out.push({ key: it.key ?? d.key, title: itemTitle(d), tags: (d.tags ?? []).map((t: any) => t.tag) });
     }
     start += r.data.length;
     if (!r.data.length || start >= r.totalResults) break;

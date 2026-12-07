@@ -3,6 +3,7 @@ import type { LibraryRef } from '../../api/web-client.js';
 import { looksLikeZip } from '../fulltext/epub.js';
 import { DEFAULT_PRECISE_MAX_BYTES } from '../fulltext/pdf-pages.js';
 import { loadAttachmentBytes, type AttachmentByteSource } from './bytes.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /**
  * From an item key to the file a reading tool should open.
@@ -81,7 +82,7 @@ export async function resolveAttachment(
     attachmentKey: chosen.key ?? cd.key,
     parentKey: itemKey,
     filename: cd.filename,
-    title: d.title,
+    title: itemTitle(d),
     size: fileSize(chosen),
     contentType: cd.contentType,
   };

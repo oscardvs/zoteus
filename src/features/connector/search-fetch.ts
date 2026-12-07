@@ -18,6 +18,7 @@ import type { ToolContext, ToolHandlerResult } from '../../registry/registry.js'
 import semanticSearch from '../../tools/semantic-search.js';
 import searchItems, { creatorSummary } from '../../tools/search-items.js';
 import getFulltext from '../../tools/get-fulltext.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /** Results one search returns. */
 export const SEARCH_LIMIT = 10;
@@ -137,7 +138,7 @@ async function userIdFromRecord(ctx: ToolContext, key: string): Promise<number |
 /** The metadata header fetch puts before the full text, so an item with none still has text. */
 function metadataText(d: Record<string, any>): string {
   const lines: string[] = [];
-  const title = d.title ?? d.caseName ?? d.subject;
+  const title = itemTitle(d);
   if (title) lines.push(`Title: ${title}`);
   const creators = (d.creators ?? [])
     .map((c: any) => c.name ?? [c.firstName, c.lastName].filter(Boolean).join(' '))
@@ -206,7 +207,7 @@ export async function runFetch(ctx: ToolContext, id: string): Promise<ToolHandle
 
   return jsonResult({
     id: documentId(lib, parsed.key),
-    title: (d.title ?? d.caseName ?? d.subject ?? '').trim() || '(untitled)',
+    title: (itemTitle(d) ?? '').trim() || '(untitled)',
     text: [header, body].filter(Boolean).join('\n\n') || '(no text)',
     url,
     metadata,

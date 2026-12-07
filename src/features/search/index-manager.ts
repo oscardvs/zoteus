@@ -49,6 +49,7 @@ import type {
   StorageBackend,
   VersionBackend,
 } from './backend.js';
+import { itemTitle } from '../../api/item-title.js';
 
 // The contract and its types live in backend.ts (two implementations share them); they are
 // re-exported here because this module was their home and every caller still imports it.
@@ -146,7 +147,7 @@ const RATE_SAMPLE_CHARS = 200_000;
 function itemText(d: any): string {
   const creators = (d.creators ?? []).map((c: any) => c.lastName ?? c.name).filter(Boolean).join(' ');
   const tags = (d.tags ?? []).map((t: any) => t.tag).filter(Boolean).join(' ');
-  return [d.title, d.abstractNote, creators, tags, d.date, d.publicationTitle, d.bookTitle, d.note]
+  return [itemTitle(d), d.abstractNote, creators, tags, d.date, d.publicationTitle, d.bookTitle, d.note]
     .filter(Boolean)
     .join('. ');
 }
@@ -1282,12 +1283,12 @@ export abstract class SearchIndexBase implements SearchIndex {
       const d = item.data ?? item;
       const key = item.key ?? d.key;
       if (!key) continue;
-      this.putItem(key, d.title ?? '(untitled)');
+      this.putItem(key, itemTitle(d) ?? '(untitled)');
       const base = itemText(d);
       const extra = opts.extraText?.get(key);
       const text = extra ? `${base}. ${extra}` : base;
       for (const ch of chunkText(text)) {
-        const rec: ChunkRecord = { id: `${key}#${ch.index}`, itemKey: key, title: d.title ?? '(untitled)', text: ch.text };
+        const rec: ChunkRecord = { id: `${key}#${ch.index}`, itemKey: key, title: itemTitle(d) ?? '(untitled)', text: ch.text };
         if (!this.storePassage(rec)) continue;
         // Same rule as the incremental path: a vector the store can produce for itself is
         // never bought from the embedder a second time (#34).
@@ -3261,7 +3262,7 @@ export abstract class SearchIndexBase implements SearchIndex {
     const d = item.data ?? item;
     const key = item.key ?? d.key;
     if (!key) return undefined;
-    const title = d.title ?? '(untitled)';
+    const title = itemTitle(d) ?? '(untitled)';
     this.putItem(key, title);
     for (const ch of chunkText(itemText(d))) {
       const rec: ChunkRecord = { id: `${key}#${ch.index}`, itemKey: key, title, text: ch.text };

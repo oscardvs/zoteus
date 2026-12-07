@@ -1,6 +1,7 @@
 import type { ToolContext } from '../../registry/registry.js';
 import type { LibraryRef } from '../../api/web-client.js';
 import type { VersionBackend } from '../search/backend.js';
+import { itemTitle } from '../../api/item-title.js';
 
 /**
  * What changed in a library (or one collection) over the last N days, and by whom.
@@ -216,7 +217,7 @@ export async function collectActivity(
       row.text = stripHtml(String(data.note ?? ''));
       notes.push(row);
     } else {
-      row.title = typeof data.title === 'string' ? data.title : '';
+      row.title = itemTitle(data) ?? '';
       items.push(row);
     }
   }

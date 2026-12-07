@@ -3,6 +3,7 @@ import { provenance, zoteroObject } from './common-output.js';
 import type { ToolDefinition } from '../registry/registry.js';
 import { libraryArgs } from './common-args.js';
 import { okLibraryContent, optionalLibrary } from '../registry/registry.js';
+import { itemTitle } from '../api/item-title.js';
 
 const getItem: ToolDefinition = {
   name: 'zotero_get_item',
@@ -60,7 +61,7 @@ const getItem: ToolDefinition = {
       library,
     });
     const structured: Record<string, unknown> = { item };
-    let summary = `Item ${args.item_key}: ${item?.data?.title ?? item?.title ?? '(no title)'}`;
+    let summary = `Item ${args.item_key}: ${itemTitle(item?.data ?? item) ?? '(no title)'}`;
     if (args.include_children) {
       const children = await ctx.router.getItemChildren(args.item_key, { library });
       structured.children = children.data;
