@@ -71,7 +71,7 @@ const whoami: ToolDefinition = {
   name: 'zotero_whoami',
   title: 'Zotero identity & access',
   description:
-    'Resolve the current Zotero identity (userID, username, display name) and per-library access scopes from the configured API key, report the running Zoteus `version`, and report which library backends are available (cloud Web API and/or the desktop local API). Call this first to discover the userID — never ask the user to type a numeric ID. It also reports which library every call defaults to and WHY (`defaultLibrary.source`: pinned by whoever runs the server, derived from the key, or the desktop app\'s own library), whether this caller has a context of their own or shares the one the server operator configured (`context`), and which single library this context\'s search index holds (`searchIndex`). For per-group write permission, call zotero_groups. If no API key is configured, the server runs in local-only read mode against the desktop library (users/0).',
+    'Resolve the current Zotero identity (userID, username, display name) and per-library access scopes from the configured API key, report the running Zoteus `version`, and report which library backends are available (cloud Web API and/or the desktop local API). Call this first to discover the userID; never ask the user to type a numeric ID. It also reports which library every call defaults to and WHY (`defaultLibrary.source`: pinned by whoever runs the server, derived from the key, or the desktop app\'s own library), whether this caller has a context of their own or shares the one the server operator configured (`context`), and which single library this context\'s search index holds (`searchIndex`). For per-group write permission, call zotero_groups. If no API key is configured, the server works through the running Zotero desktop app, defaulting to its own library (users/0): it reads every library the app holds and, on Zotero 10 or newer, writes to them too.',
   inputSchema: {},
   outputSchema: z
     .object({
@@ -273,7 +273,7 @@ const whoami: ToolDefinition = {
         : '';
     let summary = cloud
       ? `Signed in as ${cloud.username} (userID ${cloud.userID}). Local API: ${ctx.capabilities.localApi ? 'available' : 'unavailable'}.${localHint}`
-      : `No cloud API key configured — running in local-only read mode (local API ${ctx.capabilities.localApi ? 'available' : 'unavailable'}).${localHint}`;
+      : `No cloud API key configured, so Zoteus works through the Zotero desktop app (local API ${ctx.capabilities.localApi ? 'available' : 'unavailable'}): it reads every library the app holds and, on Zotero 10 or newer, writes to them too.${localHint}`;
     // Which library a call with no library argument lands in, and who decided that. On a
     // shared server the answer is the operator's setting, not the caller's account, and a
     // lab that reads or writes the wrong library otherwise finds out from the contents.

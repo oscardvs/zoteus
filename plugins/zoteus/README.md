@@ -18,7 +18,7 @@ The plugin has two parts:
 
 1. Install and run the [Zotero desktop app](https://www.zotero.org/download). In **Settings → Advanced**, turn on **Allow other applications on this computer to communicate with Zotero**.
 2. Have [Node.js](https://nodejs.org) 20.19 or later installed. The server is started with `npx`.
-3. Optional: enter a Zotero API key from [zotero.org/settings/keys](https://www.zotero.org/settings/keys). In Claude Code, run `/plugin`, open Zoteus and choose **Configure options**. Without one, Zoteus reads your library through the desktop app. It can also add items, attachments and annotations there, and trash or restore them. A key adds sync, group libraries, metadata edits, tags and collections, and access while the app is closed. Claude Code stores the key in your system's secure credential store.
+3. Optional: enter a Zotero API key from [zotero.org/settings/keys](https://www.zotero.org/settings/keys). In Claude Code, run `/plugin`, open Zoteus and choose **Configure options**. Without one, Zoteus works through the desktop app: on Zotero 10 or newer it reads and writes every library the app holds, group libraries included (items, metadata, tags, collections, saved searches, attachments, annotations and trash). Zotero 9 and earlier only take new items and annotations in your own library. A key adds sync, groups the app does not hold, the remaining edits on Zotero 9, and access while the app is closed. Claude Code stores the key in your system's secure credential store.
 
 ## Where it works
 

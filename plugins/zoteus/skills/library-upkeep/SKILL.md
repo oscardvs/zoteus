@@ -9,10 +9,10 @@ These steps use the Zoteus tools, named `zotero_*`. They change the user's libra
 
 ## What needs a Zotero API key
 
-With the Zotero desktop app running, these writes to the personal library need no key: adding items by identifier, attachments, annotations, and trash and restore. The following go to the Zotero cloud and need an API key with write access, set in this plugin's settings:
+With Zotero 10 or newer running, every write needs no key: adding items, metadata edits, tags, collections, saved searches, attachments, annotations, and trash and restore, in the personal library and in every group library the app holds. These go to the Zotero cloud and need an API key with write access, set in this plugin's settings:
 
-- metadata edits, tags, collections and saved searches
-- every write to a group library
+- metadata edits, tags, collections, saved searches and trash on Zotero 9 and earlier, which only add new items and annotations to the personal library
+- writes to a group library the app does not hold
 - any write while the desktop app is closed
 
 When a write is refused for lack of a key, say that plainly rather than retrying.

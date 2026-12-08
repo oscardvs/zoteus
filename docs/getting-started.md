@@ -130,7 +130,7 @@ Start a new chat and ask:
 > Am I connected to my Zotero library?
 
 Claude answers with a line that starts either *Signed in as ...* (if you added an API key) or
-*No cloud API key configured, running in local-only read mode* (if you did not), and it says
+*No cloud API key configured, so Zoteus works through the Zotero desktop app* (if you did not), and it says
 whether it can see the Zotero app on your computer. Either answer means Zoteus is installed
 and talking to Claude.
 
@@ -146,10 +146,13 @@ Zotero's servers instead of through the app on your computer.
 | What you want to do | Key needed? |
 |---|---|
 | Search, read, and quote your own library, with Zotero running | No |
-| Add, edit, tag, or trash items in your own library, with Zotero running | No |
+| Add, edit, tag, or trash items in your own library, with Zotero 10 or newer running | No |
+| Add items or annotations to your own library, with Zotero 9 or earlier running | No |
 | Read a group library the app already holds (Zotero 10 and newer) | No |
 | Sync your library | Yes |
-| Change a group library, or read a group the app does not hold | Yes |
+| Change a group library the app holds (Zotero 10 and newer) | No |
+| Edit, tag or trash items with Zotero 9 or earlier | Yes |
+| Read or change a group the app does not hold | Yes |
 | Do anything at all while Zotero is closed | Yes |
 | Use the hosted connector | Not a key you create: you sign in to Zotero instead |
 

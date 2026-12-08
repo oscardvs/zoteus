@@ -20,7 +20,7 @@
     "zotero_api_key": {
       "type": "string",
       "title": "Zotero API key (optional)",
-      "description": "Leave empty to work through the running Zotero desktop app with no key. Add a key from https://www.zotero.org/settings/keys for sync, group libraries, metadata edits, tags and collections, and for when the app is closed.",
+      "description": "Leave empty to work through the running Zotero desktop app with no key: on Zotero 10 or newer it reads and writes every library the app holds, groups included. Add a key from https://www.zotero.org/settings/keys for sync, for groups the app does not hold, for edits on Zotero 9 and earlier, and for when the app is closed.",
       "sensitive": true,
       "default": ""
     }

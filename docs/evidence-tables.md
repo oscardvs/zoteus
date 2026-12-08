@@ -61,7 +61,7 @@ Two honest limits on the rendering:
 
 ## Saving the table into Zotero
 
-Nothing is written without you asking. If you want the table kept in the library, the assistant can save the rendered text as a Zotero note with `zotero_create_items`. That route uses the cloud Web API, so it needs a Zotero API key with write access (or OAuth on a hosted deployment); on a desktop-only install it fails rather than appearing to save. See [write tools](./writing.md).
+Nothing is written without you asking. If you want the table kept in the library, the assistant can save the rendered text as a Zotero note with `zotero_create_items`. Like every write, it goes to the running Zotero desktop app when the app can take it, and otherwise to the cloud Web API, which needs a Zotero API key with write access (or OAuth on a hosted deployment). With neither available it fails rather than appearing to save. See [write tools](./writing.md).
 
 ## Extracting the same fields from many papers
 
