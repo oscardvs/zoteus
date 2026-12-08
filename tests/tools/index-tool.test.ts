@@ -30,6 +30,11 @@ function makeWeb(library: any[], attachments: any[] = [], fulltext: Record<strin
       const start = query.start ?? 0;
       return { data: source.slice(start, start + limit), totalResults: source.length, lastModifiedVersion: 1 };
     }),
+    // The keys-only census an update diffs deletions against.
+    itemVersions: vi.fn(async () => ({
+      versions: Object.fromEntries(library.map((i) => [i.key, 1])),
+      totalResults: library.length,
+    })),
     fullTextSince: vi.fn(async () => Object.fromEntries(Object.keys(fulltext).map((k, i) => [k, i + 1]))),
     getFullText: vi.fn(async (_lib: any, key: string) => (fulltext[key] ? { content: fulltext[key] } : null)),
   };
@@ -276,5 +281,39 @@ describe('zotero_index async build', () => {
     const hits = await search.query('cosine noise budget', { limit: 1 });
     expect(hits[0]!.itemKey).toBe('K1');
     expect(hits[0]!.source).toBe('fulltext');
+  });
+
+  it('refreshes metadata only on action:"refresh" scope:"metadata", and refuses it anywhere else (#137)', async () => {
+    const search = new MemorySearchIndex({ embedder: new FakeEmbeddingProvider(), logger: silentLogger });
+    const library = makeLibrary(5);
+    const ctx = makeCtx(search, library);
+
+    // Before any build there is no stamp to refresh in place: refused, never a rebuild.
+    const early = await indexTool.handler({ action: 'refresh', scope: 'metadata' }, ctx);
+    expect(early.isError).toBe(true);
+    expect(early.content[0].text).toMatch(/cannot be updated in place.*action:"update"/s);
+    expect(search.isBuilding).toBe(false);
+
+    await indexTool.handler({ action: 'build' }, ctx);
+    await pollStatus(ctx);
+    const wrongAction = await indexTool.handler({ action: 'update', scope: 'metadata' }, ctx);
+    expect(wrongAction.isError).toBe(true);
+    expect(wrongAction.content[0].text).toMatch(/goes with action:"refresh" only/);
+
+    library[2].data.title = 'Renamed in Zotero';
+    const started = await indexTool.handler({ action: 'refresh', scope: 'metadata' }, ctx);
+    expect(started.isError).toBeFalsy();
+    expect(started.content[0].text).toMatch(/Metadata refresh started/);
+    const final = await pollStatus(ctx);
+    expect(final.structuredContent?.state).toBe('done');
+    expect(final.structuredContent?.scope).toBe('metadata');
+    expect(final.structuredContent?.items).toBe(5);
+    const hits = await search.query('Renamed in Zotero', { mode: 'keyword', limit: 1 });
+    expect(hits[0]?.itemKey).toBe('K2');
+  });
+
+  it('documents scope:"metadata" in the schema and the description', () => {
+    expect(Object.keys(indexTool.inputSchema)).toContain('scope');
+    expect(indexTool.description).toMatch(/scope: "metadata"/);
   });
 });

@@ -28,6 +28,12 @@ export class VectorStore {
     return this.at.has(id);
   }
 
+  /** The vector stored for this id, if any. */
+  get(id: string): number[] | undefined {
+    const i = this.at.get(id);
+    return i === undefined ? undefined : this.entries[i]!.vector;
+  }
+
   add(id: string, vector: number[]): void {
     const i = this.at.get(id);
     if (i !== undefined) {

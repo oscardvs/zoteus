@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { mkdir, readFile, rename, stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { SearchIndexBase } from './index-manager.js';
+import { ITEM_TEXT_VERSION, SearchIndexBase } from './index-manager.js';
 import {
   highDfMinimum,
   MAX_ACCENT_VARIANTS,
@@ -416,6 +416,12 @@ interface Statements {
   deleteOwnWords: StatementSync;
   deletePassages: StatementSync;
   deleteFulltext: StatementSync;
+  itemTextRows: StatementSync;
+  deleteItemText: StatementSync;
+  deleteItemTextCodes: StatementSync;
+  retitleItem: StatementSync;
+  retitlePassages: StatementSync;
+  countUntitled: StatementSync;
   deleteItemRow: StatementSync;
   itemKeys: StatementSync;
   itemRows: StatementSync;
@@ -1257,6 +1263,19 @@ export class SqliteSearchIndex extends SearchIndexBase {
       deleteOwnWords: db.prepare("DELETE FROM passages WHERE item_key = ? AND source IN ('note', 'annotation')"),
       deletePassages: db.prepare('DELETE FROM passages WHERE item_key = ?'),
       deleteFulltext: db.prepare("DELETE FROM passages WHERE item_key = ? AND source = 'fulltext'"),
+      // An item's metadata and own-words passages, the ones a metadata refresh rewrites (#137).
+      // `IS NOT` because metadata passages store no source. Through `passages_item`, so the
+      // item's body passages are skipped as index entries rather than read.
+      itemTextRows: db.prepare(
+        "SELECT pid, id, text, source, vector FROM passages WHERE item_key = ? AND source IS NOT 'fulltext'",
+      ),
+      deleteItemText: db.prepare("DELETE FROM passages WHERE item_key = ? AND source IS NOT 'fulltext'"),
+      deleteItemTextCodes: db.prepare(
+        "DELETE FROM vector_codes WHERE pid IN (SELECT pid FROM passages WHERE item_key = ? AND source IS NOT 'fulltext')",
+      ),
+      retitleItem: db.prepare('UPDATE items SET title = ? WHERE item_key = ?'),
+      retitlePassages: db.prepare('UPDATE passages SET title = ? WHERE item_key = ? AND title IS NOT ?'),
+      countUntitled: db.prepare("SELECT COUNT(*) AS n FROM items WHERE title = '(untitled)'"),
       deleteItemRow: db.prepare('DELETE FROM items WHERE item_key = ?'),
       itemKeys: db.prepare('SELECT item_key AS k FROM items'),
       // Ordered by rowid, which is insertion order, so a resumed build's full-text worklist
@@ -1370,6 +1389,9 @@ export class SqliteSearchIndex extends SearchIndexBase {
     // Same, and for the same reason it is persisted at all: the bound it enforces spans
     // updates, so a count that reset when the process restarted would bound nothing (#78).
     this.fulltextRecoveryAttempts = Number(this.meta('fulltextRecoveryAttempts') ?? 0) || 0;
+    // Absent in databases written before #137, whose rows were written under the rule before
+    // 1.26.2. A database holding no item has nothing written under any rule.
+    this.itemTextVersion = Number(this.meta('itemTextVersion') ?? 0) || (this.c.items ? 1 : ITEM_TEXT_VERSION);
     this.checkpoint = parseCheckpoint(this.meta('checkpoint'));
     this.paused = this.meta('paused') === 'true';
     // Absent in databases written before the library stamp: an unstamped index refuses
@@ -1409,6 +1431,8 @@ export class SqliteSearchIndex extends SearchIndexBase {
       // And how often the re-read that mark demands has been paid for and still ended on
       // unreadable body text, which is what stops it being paid forever (#78).
       ['fulltextRecoveryAttempts', String(this.fulltextRecoveryAttempts)],
+      // Which rule the metadata passages were written under (#137).
+      ['itemTextVersion', String(this.itemTextVersion)],
       // One JSON row rather than a column per field, deliberately: the checkpoint's shape
       // belongs to the build loop and will grow with it, and the meta table is exactly the
       // place a value can be added without a schema version bump: an older build ignores a
@@ -1565,6 +1589,7 @@ export class SqliteSearchIndex extends SearchIndexBase {
     this.fulltextVersion = snapshot.fulltextVersion ?? 0;
     this.fulltextPartial = snapshot.fulltextPartial ?? false;
     this.fulltextRecoveryAttempts = snapshot.fulltextRecoveryAttempts ?? 0;
+    this.itemTextVersion = snapshot.itemTextVersion ?? (this.c.items ? 1 : ITEM_TEXT_VERSION);
     this.checkpoint = snapshot.checkpoint;
     this.paused = snapshot.paused ?? false;
     this.writeMeta();
@@ -1746,6 +1771,55 @@ export class SqliteSearchIndex extends SearchIndexBase {
 
   protected ownWordsPassageIds(): string[] {
     return (this.stmts.ownWordsIds.all() as Array<{ id: string }>).map((r) => r.id);
+  }
+
+  /**
+   * `deleteItem` minus the body passages and the item row, handing back the vectors of what
+   * it removed as stored blobs, so a passage that comes back with the same text takes its
+   * vector back without a float round-trip (#137).
+   */
+  protected takeItemText(itemKey: string): Map<string, { text: string; vector: unknown }> {
+    this.begin();
+    if (this.hasCodes) this.stmts.deleteItemTextCodes.run(itemKey);
+    this.invalidateCodes();
+    const rows = this.stmts.itemTextRows.all(itemKey) as Array<{
+      pid: number;
+      id: string;
+      text: string;
+      source: string | null;
+      vector: Uint8Array | null;
+    }>;
+    const taken = new Map<string, { text: string; vector: unknown }>();
+    for (const row of rows) {
+      this.stmts.deleteFts.run(row.pid, normalizeForSearch(row.text));
+      this.c.documents--;
+      if (row.vector) {
+        this.c.vectors--;
+        taken.set(row.id, { text: row.text, vector: row.vector });
+      }
+      if (row.source === 'note' || row.source === 'annotation') this.c.ownWordsPassages--;
+    }
+    this.stmts.deleteItemText.run(itemKey);
+    if (this.ownWordsKeys.delete(itemKey)) this.c.ownWordsItems--;
+    return taken;
+  }
+
+  /** The write `adoptVector` makes for a salvaged blob, for a blob `takeItemText` handed out. */
+  protected restoreVector(id: string, vector: unknown): void {
+    this.begin();
+    if (Number(this.stmts.setVector.run(vector as Uint8Array, id).changes) > 0) this.c.vectors++;
+    if (this.hasCodes) this.stmts.deletePassageCode.run(id);
+    this.invalidateCodes();
+  }
+
+  protected retitleItem(itemKey: string, title: string): void {
+    this.begin();
+    this.stmts.retitleItem.run(title, itemKey);
+    this.stmts.retitlePassages.run(title, itemKey, title);
+  }
+
+  protected untitledItemCount(): number {
+    return Number((this.stmts.countUntitled.get() as { n?: number } | undefined)?.n ?? 0);
   }
 
   /** The own-words twin of `clearFulltext`, down to the external-content delete protocol. */
