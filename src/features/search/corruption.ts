@@ -119,6 +119,18 @@ export class CorruptSearchIndex extends SearchIndexBase {
   protected deleteItem(): void {
     throw this.failure;
   }
+  protected takeItemText(): Map<string, { text: string; vector: unknown }> {
+    throw this.failure;
+  }
+  protected restoreVector(): void {
+    throw this.failure;
+  }
+  protected retitleItem(): void {
+    throw this.failure;
+  }
+  protected untitledItemCount(): number {
+    return 0;
+  }
   protected putVector(): void {
     throw this.failure;
   }

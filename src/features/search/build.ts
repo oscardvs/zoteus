@@ -694,9 +694,26 @@ export function startIndexUpdate(
     const page = await ctx.router.searchItems({ library: lib, limit: PAGE_SIZE, start, top: true, since, backend });
     return { items: page.data, totalResults: page.totalResults, lastModifiedVersion: page.lastModifiedVersion };
   };
-  const liveKeys = async (): Promise<Set<string>> => {
-    // `?format=versions` with no `since`: the whole key set, keys and versions only, which
-    // is the only way to find deletions on the desktop app (`/deleted` is cloud-only).
+  const job = index.updateIncremental({
+    backend,
+    fetchChanged,
+    liveKeys: liveKeysOf(ctx, lib, backend),
+    maxItems: cap,
+    library,
+    ...crawlOptions(ctx, lib, opts, backend, index),
+  });
+  watchLocalApi(ctx, backend, job, index);
+  job.catch((e) => ctx.logger.error(`Index update crashed: ${e instanceof Error ? e.message : String(e)}`));
+  return index.buildStatus();
+}
+
+/**
+ * Every top-level item key the library holds, for the deletion diff. `?format=versions` with
+ * no `since`: keys and versions only, which is the only way to find deletions on the desktop
+ * app (`/deleted` is cloud-only).
+ */
+function liveKeysOf(ctx: ToolContext, lib: LibraryRef | undefined, backend: VersionBackend) {
+  return async (): Promise<Set<string>> => {
     const keys = new Set<string>();
     let start = 0;
     for (let page = 0; page < MAX_VERSION_PAGES; page++) {
@@ -711,17 +728,55 @@ export function startIndexUpdate(
     }
     return keys;
   };
+}
 
+/**
+ * Kick off a metadata-only refresh (`action:"refresh"`, `scope:"metadata"`, #137): page the
+ * whole library, as a build does, and rewrite the metadata, note and annotation passages of
+ * every item the index holds, keeping the attachment body passages and their vectors. For a
+ * change to how items are turned into index text, which moves no item version in Zotero and
+ * so reaches no update. Same fire-and-forget contract as `startIndexUpdate`.
+ *
+ * Refused, never turned into a rebuild, when an update would have to rebuild (no stamp,
+ * another API, another embedder): the caller asked for the cheap pass, and swapping in hours
+ * of full text is not that. The refusal names the call that does rebuild.
+ */
+export function startMetadataRefresh(
+  ctx: ToolContext,
+  lib?: LibraryRef,
+  opts: BuildFulltextOptions = {},
+  index: SearchIndex = ctx.search,
+): IndexBuildStatus {
+  if (index.isPaused) {
+    throw new Error('Index work is paused. Call zotero_index action:"resume" before build, refresh, or update.');
+  }
+  refuseJobElsewhere(index, 'update');
+  const backend: VersionBackend = ctx.router.servesLocally(lib) ? 'local' : 'cloud';
+  const library = canonicalLibraryToken(lib ?? ctx.router.defaultLibrary?.());
+  index.assertLibrary(library);
+  const blocker = index.updateBlocker(backend);
+  if (blocker) {
+    throw new Error(
+      `A metadata refresh rewrites an index in place, and this one cannot be updated in place (${blocker}). ` +
+        'Run zotero_index action:"update", which rebuilds it in full and stamps it, so later refreshes are cheap.',
+    );
+  }
+  const fetchAll = async (start: number) => {
+    // The build's crawl: every top-level item, with no `?since=`.
+    const page = await ctx.router.searchItems({ library: lib, limit: PAGE_SIZE, start, top: true, backend });
+    return { items: page.data, totalResults: page.totalResults, lastModifiedVersion: page.lastModifiedVersion };
+  };
   const job = index.updateIncremental({
     backend,
-    fetchChanged,
-    liveKeys,
-    maxItems: cap,
+    fetchChanged: fetchAll,
+    liveKeys: liveKeysOf(ctx, lib, backend),
     library,
-    ...crawlOptions(ctx, lib, opts, backend, index),
+    scope: 'metadata',
+    // No attachment is read: the body passages it keeps are the point.
+    ...crawlOptions(ctx, lib, { ...opts, fulltext: false }, backend, index),
   });
   watchLocalApi(ctx, backend, job, index);
-  job.catch((e) => ctx.logger.error(`Index update crashed: ${e instanceof Error ? e.message : String(e)}`));
+  job.catch((e) => ctx.logger.error(`Index metadata refresh crashed: ${e instanceof Error ? e.message : String(e)}`));
   return index.buildStatus();
 }
 

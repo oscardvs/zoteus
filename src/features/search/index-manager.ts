@@ -144,6 +144,16 @@ const CHARS_PER_TOKEN = 4;
  */
 const RATE_SAMPLE_CHARS = 200_000;
 
+/**
+ * Which rule turns an item into index text (`itemText` and the title passages carry). Bump it
+ * when that rule changes in a way existing indexes should catch up with: an index stamped
+ * lower is told so on its status, with `action:"refresh"`, `scope:"metadata"` as the remedy.
+ *
+ * 1: before 1.26.2, which read only `title`, so statutes, cases and emails had no name.
+ * 2: `itemTitle()` (#134).
+ */
+export const ITEM_TEXT_VERSION = 2;
+
 function itemText(d: any): string {
   const creators = (d.creators ?? []).map((c: any) => c.lastName ?? c.name).filter(Boolean).join(' ');
   const tags = (d.tags ?? []).map((t: any) => t.tag).filter(Boolean).join(' ');
@@ -298,6 +308,21 @@ export abstract class SearchIndexBase implements SearchIndex {
    */
   protected fulltextVersion = 0;
   /**
+   * The `ITEM_TEXT_VERSION` this index's metadata passages were written under. A store read
+   * from disk without one predates #137 and was written under version 1. Set to the current
+   * version when a store is emptied (whatever is built next is written under it) and when a
+   * metadata refresh completes (#137).
+   */
+  protected itemTextVersion = ITEM_TEXT_VERSION;
+  /**
+   * The vectors a metadata refresh took off the item it is rewriting, by passage id, so a
+   * passage whose text came back unchanged keeps its vector instead of being embedded again.
+   * Set only for the length of one item's rewrite (#137).
+   */
+  private reusable: Map<string, { text: string; vector: unknown }> | undefined = undefined;
+  /** Set while the running update is a metadata-only refresh (#137). */
+  private scope: 'metadata' | undefined = undefined;
+  /**
    * Whether the body text this index holds was gathered over an attachment map that never
    * reached the end of the library, which makes its full-text coverage partial in a way no
    * cursor can describe: an item may hold the text of one attachment and not of another
@@ -450,6 +475,8 @@ export abstract class SearchIndexBase implements SearchIndex {
    * ZOTEUS_EMBED_FULLTEXT=false until the operator turned it on.
    */
   private vectorsBackfilled = 0;
+  /** Vectors a metadata refresh carried over from passages whose text did not change (#137). */
+  private vectorsReused = 0;
   /** Set when this job's embedding stopped on the per-caller daily allowance. */
   private embedBudgetHit = false;
   protected itemsTotal = 0;
@@ -593,6 +620,23 @@ export abstract class SearchIndexBase implements SearchIndex {
    * are written under them.
    */
   protected abstract clearFulltext(itemKey: string): void;
+  /**
+   * Remove an item's metadata, note and annotation passages, keeping its body passages and
+   * the item row, and hand back the vectors the removed passages carried, by id, in the
+   * store's own encoding (see `restoreVector`). The metadata refresh's half of `deleteItem`
+   * (#137).
+   */
+  protected abstract takeItemText(itemKey: string): Map<string, { text: string; vector: unknown }>;
+  /** Put back a vector `takeItemText` handed out, on a passage stored again since. */
+  protected abstract restoreVector(id: string, vector: unknown): void;
+  /**
+   * Record a new title for an item and for every passage it still holds. A passage's title
+   * is the label a hit is shown under, never searched or embedded text, so this changes no
+   * vector (#137).
+   */
+  protected abstract retitleItem(itemKey: string, title: string): void;
+  /** Items whose recorded title is the placeholder `(untitled)`. */
+  protected abstract untitledItemCount(): number;
   /** False when this store cannot delete rows, which makes an update impossible. */
   abstract readonly supportsDelete: boolean;
   /** Attach a vector to an already-stored passage. */
@@ -609,6 +653,21 @@ export abstract class SearchIndexBase implements SearchIndex {
    */
   protected adoptVector(_rec: ChunkRecord): boolean {
     return false;
+  }
+
+  /**
+   * `adoptVector`, preceded by the vector the same passage carried before a metadata refresh
+   * took it out, when its text came back unchanged (#137). Only the exact id and the exact
+   * text qualify: a vector is a function of the text, so anything else is a new passage.
+   */
+  private reuseOrAdopt(rec: ChunkRecord): boolean {
+    const old = this.reusable?.get(rec.id);
+    if (old && old.text === rec.text) {
+      this.restoreVector(rec.id, old.vector);
+      this.vectorsReused++;
+      return true;
+    }
+    return this.adoptVector(rec);
   }
   /**
    * Up to `limit` committed passages that carry no vector, so a resumed build can buy the
@@ -1078,6 +1137,7 @@ export abstract class SearchIndexBase implements SearchIndex {
       state: this.isStopping ? 'stopping' : this.buildState,
       ...(this.jobCounter > 0 ? { job: this.jobCounter } : {}),
       operation: this.operation,
+      ...(this.scope ? { scope: this.scope } : {}),
       itemsFetched: this.itemsFetched,
       itemsRemoved: this.itemsRemoved,
       ...(this.operation === 'update' ? { itemsChanged: this.itemsChanged } : {}),
@@ -1190,6 +1250,19 @@ export abstract class SearchIndexBase implements SearchIndex {
     // starting one.
     else if (this.fulltextPartial) s.fulltextReason = this.partialCoverageNotice();
     if (this.ownWordsUnavailable) s.ownWordsReason = this.ownWordsUnavailable;
+    // Counted only on an index written under an older rule, so an item that genuinely has
+    // no title never produces the notice, and not while a job is writing the rows (#137).
+    if (this.itemTextVersion < ITEM_TEXT_VERSION && !this.isBuilding && !this.fault) {
+      const untitled = this.untitledItemCount();
+      if (untitled > 0) {
+        s.untitledItems = untitled;
+        s.metadataNotice =
+          `${untitled} item(s) are indexed with no name: this index was built before Zoteus read the names of ` +
+          'statutes, cases and emails (1.26.2), so a search by such a name cannot find them. Run zotero_index ' +
+          'action:"refresh" with scope:"metadata" to rewrite every item\'s metadata, notes and annotations. ' +
+          'It keeps the attachment full text and its vectors, so it costs a walk of the library, not a rebuild.';
+      }
+    }
     return s;
   }
 
@@ -1260,6 +1333,8 @@ export abstract class SearchIndexBase implements SearchIndex {
     this.fulltextPartial = false;
     this.fulltextRecoveryAttempts = 0;
     this.checkpoint = undefined;
+    // An emptied store holds no passage written under an older rule (#137).
+    this.itemTextVersion = ITEM_TEXT_VERSION;
     // And the library stamp: an emptied store holds nobody's rows. The build that called
     // this restamps its own library immediately after (the guard already ran before it).
     this.library = undefined;
@@ -1381,6 +1456,7 @@ export abstract class SearchIndexBase implements SearchIndex {
     const resume = this.resumeFrom(opts);
     this.buildState = 'building';
     this.operation = 'build';
+    this.scope = undefined;
     this.lastBuildError = undefined;
     this.embedderError = undefined;
     this.vectorsBackfilled = 0;
@@ -2019,6 +2095,11 @@ export abstract class SearchIndexBase implements SearchIndex {
     const fromVersion = this.libraryVersion;
     this.buildState = 'building';
     this.operation = 'update';
+    const metadataOnly = opts.scope === 'metadata';
+    this.scope = opts.scope;
+    this.vectorsReused = 0;
+    /** Items the walk met that the index does not hold yet: a metadata refresh leaves them to the next update. */
+    let leftForUpdate = 0;
     // An update has no two-pass structure, and nothing resets `phase` when a build ends, so
     // without this an update after any fulltext:true build reports the pass it is not in.
     this.phase = 'metadata';
@@ -2038,7 +2119,7 @@ export abstract class SearchIndexBase implements SearchIndex {
     this.itemsFetched = 0;
     this.itemsRemoved = 0;
     this.itemsChanged = 0;
-    if (opts.fulltextFor) {
+    if (opts.fulltextFor && !metadataOnly) {
       // An update is the retry for full text as well, but only upwards: an index that
       // already holds body passages does not stop being a full-text index when a metadata
       // update runs over it.
@@ -2169,7 +2250,10 @@ export abstract class SearchIndexBase implements SearchIndex {
         // (#67). Their indexed body text is read back here and put back after the upsert,
         // and the gap withholds the stamp so the next update reads them again.
         const failedText = new Map<string, string>();
-        const texts = await this.fulltextForPage(pageItems, opts, token, fulltextLimit, failedText);
+        // A metadata refresh reads no attachment: the body passages it keeps are the point.
+        const texts = metadataOnly
+          ? undefined
+          : await this.fulltextForPage(pageItems, opts, token, fulltextLimit, failedText);
         if (failedText.size) {
           fulltextFailed += failedText.size;
           fulltextGap ??= `the attachment text of the changed items could not be read (${[...failedText.values()][0]})`;
@@ -2203,7 +2287,10 @@ export abstract class SearchIndexBase implements SearchIndex {
           own = undefined;
         }
         const kept =
-          opts.ownWords && !own && !token.cancelled
+          // A metadata refresh takes every held item's own words out before rewriting it, so
+          // it puts them back as they were whenever it has no fresh ones to write instead,
+          // including on a server that indexes no own words today (#137).
+          (opts.ownWords || metadataOnly) && !own && !token.cancelled
             ? this.ownWordsRecords(pageItems.map(itemKeyOf))
             : undefined;
         for (let i = 0; i < pageItems.length; i++) {
@@ -2216,6 +2303,30 @@ export abstract class SearchIndexBase implements SearchIndex {
           // however full the index is, a new one only while there is room under the cap.
           if (!known.has(key) && maxItems !== undefined && known.size >= maxItems) {
             skippedByCap++;
+            continue;
+          }
+          if (metadataOnly) {
+            // Only what the index already holds: a new item needs its body text too, and the
+            // stamps a metadata refresh leaves where they were are what bring it in with the
+            // next update (#137).
+            if (!known.has(key)) {
+              leftForUpdate++;
+              continue;
+            }
+            this.reusable = this.takeItemText(key);
+            try {
+              const entry = this.addMetadata(item, pending);
+              if (entry) {
+                if (own?.[i]?.length) this.addOwnWords(entry.key, entry.title, own[i]!, pending);
+                this.restorePassages(kept?.get(key), key, pending);
+                this.retitleItem(key, entry.title);
+              }
+            } finally {
+              this.reusable = undefined;
+            }
+            refreshed.add(key);
+            this.itemsFetched++;
+            itemsSinceLog++;
             continue;
           }
           // Upsert. The old passages carry the old text and the old vectors, and their ids
@@ -2244,7 +2355,7 @@ export abstract class SearchIndexBase implements SearchIndex {
       }
       if (!token.cancelled) await this.embedPending(pending, token, embedBatchSize, embedBatchDelayMs, true);
 
-      if (!token.cancelled && opts.fulltextCatchUp && opts.fulltextFor) {
+      if (!token.cancelled && !metadataOnly && opts.fulltextCatchUp && opts.fulltextFor) {
         const catchUp = await this.fulltextCatchUp(opts, known, refreshed, pending, token, fulltextLimit);
         fulltextCursor = catchUp.version;
         caughtUp = catchUp.items;
@@ -2288,7 +2399,8 @@ export abstract class SearchIndexBase implements SearchIndex {
       // After the deletion pass, deliberately: an item this update has just removed must
       // not have its notes re-indexed on the way out, and `known` is only the surviving
       // set once that pass has taken its keys out of it.
-      if (!token.cancelled && opts.ownWords) {
+      // A metadata refresh has just re-read every held item's own words, page by page.
+      if (!token.cancelled && opts.ownWords && !metadataOnly) {
         const catchUp = await this.ownWordsCatchUp(
           opts,
           fromVersion,
@@ -2349,7 +2461,7 @@ export abstract class SearchIndexBase implements SearchIndex {
         this.opts.logger?.info(fulltextNotice);
       }
 
-      if (!token.cancelled && reconciled && crawlVersion && !ownWordsGap && !fulltextGap) {
+      if (!token.cancelled && !metadataOnly && reconciled && crawlVersion && !ownWordsGap && !fulltextGap) {
         this.libraryVersion = crawlVersion;
         this.libraryBackend = opts.backend;
         // An index stamped before the library stamp existed gets one here: the update just
@@ -2362,7 +2474,9 @@ export abstract class SearchIndexBase implements SearchIndex {
       // text of a changed item: the two sequences are independent (#26) and those items come
       // back with the delta. What DOES hold it back is a read the catch-up itself missed,
       // and `fulltextCatchUp` holds it by handing back the cursor it was given (#67).
-      if (!token.cancelled && reconciled) {
+      // Every held item was rewritten under the current rule, so the index now is too (#137).
+      if (!token.cancelled && metadataOnly && reconciled && !ownWordsGap) this.itemTextVersion = ITEM_TEXT_VERSION;
+      if (!token.cancelled && !metadataOnly && reconciled) {
         this.fulltextVersion = fulltextCursor;
         // And the coverage mark beside it, committed under the same condition and for the
         // same reason: it says whether this cursor can be trusted to name what is missing.
@@ -2455,7 +2569,19 @@ export abstract class SearchIndexBase implements SearchIndex {
       }
       this.buildState = 'done';
       const backfillLine = token.cancelled ? '' : this.backfillSentence();
-      if (reconciled) {
+      if (reconciled && metadataOnly) {
+        this.updateNotice =
+          `Refreshed the metadata, notes and annotations of ${this.itemsFetched} items and removed ` +
+          `${this.itemsRemoved} deleted items. Attachment full text was kept as it was` +
+          (this.vectorsReused ? `, and ${this.vectorsReused} unchanged passage(s) kept their vectors` : '') +
+          '.' +
+          (leftForUpdate
+            ? ` ${leftForUpdate} item(s) not yet in the index were left for the next action:"update", which adds ` +
+              'them with their full text.'
+            : '') +
+          (ownWordsGap ? ` ${this.ownWordsUnavailable ?? ''}` : '') +
+          (backfillLine ? ` ${backfillLine}` : '');
+      } else if (reconciled) {
         this.updateNotice =
           `Updated ${this.itemsFetched} changed and removed ${this.itemsRemoved} deleted items since ` +
           `${opts.backend} library version ${fromVersion}.` +
@@ -3267,7 +3393,7 @@ export abstract class SearchIndexBase implements SearchIndex {
     for (const ch of chunkText(itemText(d))) {
       const rec: ChunkRecord = { id: `${key}#${ch.index}`, itemKey: key, title, text: ch.text };
       if (!this.storePassage(rec)) continue;
-      if (this.hasEmbedder && !this.adoptVector(rec)) pending.push(rec);
+      if (this.hasEmbedder && !this.reuseOrAdopt(rec)) pending.push(rec);
     }
     return { key, title };
   }
@@ -3314,7 +3440,7 @@ export abstract class SearchIndexBase implements SearchIndex {
         if (!this.storePassage(rec)) continue;
         // Through the same salvage every other passage goes through (#34): a note that has
         // not been edited embeds to the vector a sidelined index already holds for it.
-        if (this.hasEmbedder && !this.adoptVector(rec)) pending.push(rec);
+        if (this.hasEmbedder && !this.reuseOrAdopt(rec)) pending.push(rec);
       }
     }
   }
@@ -3370,7 +3496,7 @@ export abstract class SearchIndexBase implements SearchIndex {
     for (const rec of recs ?? []) {
       const back = { ...rec, title: this.itemTitle(itemKey) ?? rec.title };
       this.putPassage(back);
-      if (this.hasEmbedder && !this.adoptVector(back)) pending.push(back);
+      if (this.hasEmbedder && !this.reuseOrAdopt(back)) pending.push(back);
     }
   }
 
@@ -3594,6 +3720,7 @@ export class MemorySearchIndex extends SearchIndexBase {
       this.fulltextVersion,
       this.fulltextPartial,
       this.fulltextRecoveryAttempts,
+      this.itemTextVersion,
       this.vectorEmbedderId ?? '',
       this.library ?? '',
       paused,
@@ -3728,6 +3855,43 @@ export class MemorySearchIndex extends SearchIndexBase {
       ids.delete(id);
     }
     this.fulltextItems.delete(itemKey);
+  }
+
+  protected takeItemText(itemKey: string): Map<string, { text: string; vector: unknown }> {
+    const taken = new Map<string, { text: string; vector: unknown }>();
+    const ids = this.byItem.get(itemKey);
+    if (!ids) return taken;
+    for (const id of [...ids]) {
+      const rec = this.chunks.get(id);
+      if (!rec || rec.source === 'fulltext') continue;
+      const vector = this.vectors.get(id);
+      if (vector) taken.set(id, { text: rec.text, vector });
+      if (rec.source === 'note' || rec.source === 'annotation') this.ownWordsPassages--;
+      this.chunks.delete(id);
+      this.bm25.removeDoc(id);
+      this.vectors.remove(id);
+      ids.delete(id);
+    }
+    this.ownWordsItems.delete(itemKey);
+    return taken;
+  }
+
+  protected restoreVector(id: string, vector: unknown): void {
+    this.vectors.add(id, vector as number[]);
+  }
+
+  protected retitleItem(itemKey: string, title: string): void {
+    this.items.set(itemKey, title);
+    for (const id of this.byItem.get(itemKey) ?? []) {
+      const rec = this.chunks.get(id);
+      if (rec && rec.title !== title) this.chunks.set(id, { ...rec, title });
+    }
+  }
+
+  protected untitledItemCount(): number {
+    let n = 0;
+    for (const title of this.items.values()) if (title === '(untitled)') n++;
+    return n;
   }
 
   protected putVector(id: string, vector: number[]): void {
@@ -3878,6 +4042,7 @@ export class MemorySearchIndex extends SearchIndexBase {
       // unreadable attachment buy a whole body crawl on every update again (#78).
       fulltextRecoveryAttempts: this.fulltextRecoveryAttempts,
       paused: this.paused,
+      itemTextVersion: this.itemTextVersion,
     };
     if (this.libraryBackend) snapshot.libraryBackend = this.libraryBackend;
     // Present only while a build is unfinished, which is exactly when the next one has
@@ -3919,6 +4084,9 @@ export class MemorySearchIndex extends SearchIndexBase {
     // map that stops early sets it from here on.
     this.fulltextPartial = data.fulltextPartial ?? false;
     this.fulltextRecoveryAttempts = data.fulltextRecoveryAttempts ?? 0;
+    // Absent in files written before #137, which were written under the rule before 1.26.2.
+    // An empty file has nothing written under any rule.
+    this.itemTextVersion = data.itemTextVersion ?? (this.items.size ? 1 : ITEM_TEXT_VERSION);
     // Absent in files written before resume existed, and in any file a finished build
     // wrote: both mean there is nothing to resume, which is what undefined says (#24).
     this.checkpoint = data.checkpoint;

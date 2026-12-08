@@ -85,6 +85,18 @@ export const indexStatus = {
     .optional()
     .describe('Generation of the current or last job; pass it to action:"stop" so the stop cancels only that job.'),
   operation: z.string().optional().describe('Which job the counters describe: "build" or "update".'),
+  scope: z
+    .string()
+    .optional()
+    .describe('"metadata" when the update is a metadata-only refresh (action:"refresh" with scope:"metadata").'),
+  untitledItems: z
+    .number()
+    .optional()
+    .describe('Items indexed with no name by a Zoteus older than 1.26.2 (statutes, cases, emails); see metadataNotice.'),
+  metadataNotice: z
+    .string()
+    .optional()
+    .describe('Why untitledItems matters and the call that fixes it: action:"refresh" with scope:"metadata".'),
   phase: z.string().optional().describe('Which pass of a build is running: "metadata" or "fulltext".'),
   paused: z.boolean().optional().describe('Whether index work is held until action:"resume".'),
   documents: z.number().optional().describe('Passages held for keyword search.'),

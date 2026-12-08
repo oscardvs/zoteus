@@ -269,6 +269,14 @@ export interface SearchIndexStatus {
    * update repeats the delta and retries (#63). Absent when they are complete and current.
    */
   ownWordsReason?: string;
+  /**
+   * Items indexed under an older rule for turning an item into index text that left them
+   * with no name (statutes, cases and emails before 1.26.2, #134), counted only while the
+   * index predates that rule. Absent when there are none.
+   */
+  untitledItems?: number;
+  /** What `untitledItems` costs and the call that fixes it (#137). */
+  metadataNotice?: string;
   /** True when this build was asked to index attachment full text (opt-in). */
   fulltextEnabled: boolean;
   /** Items whose attachment full text is in the index. */
@@ -398,6 +406,8 @@ export interface IndexBuildStatus extends SearchIndexStatus {
    * "7 of 5000" look like a build that stalled.
    */
   operation: 'build' | 'update';
+  /** Present when the update is a metadata-only refresh (`action:"refresh"`, `scope:"metadata"`, #137). */
+  scope?: 'metadata';
   /** Items pulled from the Zotero API so far. On an update: the CHANGED items processed. */
   itemsFetched: number;
   /**
@@ -702,6 +712,16 @@ export interface IncrementalUpdateOptions extends IncrementalBuildOptions {
    * text.
    */
   fulltextCatchUp?: (since: number) => Promise<FulltextCatchUp>;
+  /**
+   * `metadata`: walk the whole library (the caller pages it with no `?since=`) and rewrite
+   * the metadata, note and annotation passages of every item the index already holds, while
+   * the attachment body passages stay where they are, vectors included, and are only
+   * re-labelled with the item's current title (#137). For a change to how items are turned
+   * into index text (#134 gave statutes and cases their names), which moves no item version
+   * in Zotero, so no delta would ever carry it. Neither version stamp moves: items new since
+   * the last update are left for the next one, which is what keeps both stamps true.
+   */
+  scope?: 'metadata';
 }
 
 export interface BuildOptions {
@@ -774,6 +794,11 @@ export interface IndexSnapshot {
   library?: string;
   /** Durable hold on all build/update entry points (absent in older files means false). */
   paused?: boolean;
+  /**
+   * Which rule for turning items into index text the metadata passages were written under
+   * (absent in files written before #137 means the rule before 1.26.2, see ITEM_TEXT_VERSION).
+   */
+  itemTextVersion?: number;
 }
 
 export interface QueryOptions {
