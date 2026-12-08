@@ -18,7 +18,7 @@
       "environmentVariables": [
         {
           "name": "ZOTERO_API_KEY",
-          "description": "Zotero API key (writes/sync/groups; optional for local-only reads).",
+          "description": "Zotero API key. Optional while the Zotero desktop app runs (Zotero 10+ takes reads and writes key-free); needed for sync, groups the app does not hold, and use while the app is closed.",
           "isSecret": true,
           "isRequired": false
         },

@@ -57,7 +57,7 @@ export function registerEvidenceTablePrompt(server: McpServer): void {
           `4. Finding and support are your judgement and must read as judgement, not as something the source said. Support is one of supported, contradicted, uncertain or unverified. A row with no retrieved passage is "unverified", never blank and never "supported".\n` +
           `5. Render the table with zotero_evidence_table: pass the question, one row per study, and format "markdown" or "csv". The columns are Study, Finding, Quotation, Locator, Coverage and Support. Do not type the table out yourself: the tool counts the coverage summary from the rows and names any row that contradicts its own evidence. Repeat its warnings to me as it gave them, and do not edit a quotation to make a warning go away; fix the row or leave the gap visible. Pass save_path only if I asked for a file.\n` +
           `6. Add the reference list for the same item keys with zotero_bibliography.\n` +
-          `7. Ask before saving anything into the library. If I confirm and a write tool is available in this session (a read-only deployment exposes none), zotero_create_items can store the rendered table as a Zotero note; that route needs a Zotero cloud API key with write access, so tell me if there is none rather than appearing to save.`,
+          `7. Ask before saving anything into the library. If I confirm and a write tool is available in this session (a read-only deployment exposes none), zotero_create_items can store the rendered table as a Zotero note. It goes to the running Zotero desktop app when the app can take it, and otherwise to the cloud, which needs a Zotero API key with write access; if the write is refused, tell me rather than appearing to save.`,
       );
     },
   );

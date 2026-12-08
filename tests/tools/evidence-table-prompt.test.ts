@@ -103,7 +103,10 @@ describe('zotero-evidence-table rendering', () => {
     const text = await render({ question: 'Q' });
     expect(text).toContain('Ask before saving');
     expect(text).toContain('read-only deployment exposes none');
-    expect(text).toContain('cloud API key with write access');
+    // Since 1.23.0 a note write goes to the desktop app first; the cloud key is only the fallback.
+    expect(text).toContain('running Zotero desktop app when the app can take it');
+    expect(text).toContain('Zotero API key with write access');
+    expect(text).toContain('if the write is refused, tell me rather than appearing to save');
   });
 
   it('tells the model to classify coverage from what the tools returned', async () => {

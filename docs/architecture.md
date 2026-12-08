@@ -17,8 +17,9 @@ LibraryRouter      startup capability probe → per-operation routing
       │                       desktop app holds, Zotero 10+), else cloud; but a library
       │                       just written on the cloud stays on the cloud until the
       │                       desktop app is seen to hold that write
-      │              writes → desktop app for the personal library when up, else cloud
-      │                       (group libraries and unsupported ops always cloud)
+      │              writes → desktop app for the personal library and any group it
+      │                       holds when up (Zotero 10+; Zotero 9 only creates in the
+      │                       personal library), else cloud
       │
 Clients            reads   WebApiClient · LocalApiClient
       │              writes WebApiClient (v3) · LocalWriteClient (Zotero 10+ local API,
