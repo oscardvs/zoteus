@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { defaultDataDir, defaultZoteroDataDir } from './lib/paths.js';
+import { defaultDataDir, defaultZoteroDataDir, pathSetting } from './lib/paths.js';
 import { isUnset, looksUnexpanded } from './lib/env.js';
 import { DEFAULT_FULLTEXT_MAX_CHARS } from './features/search/fulltext-source.js';
 import {
@@ -566,9 +566,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ZoteusConfig {
     embedBatchSize: parsed.ZOTEUS_EMBED_BATCH_SIZE,
     embedBatchDelayMs: parsed.ZOTEUS_EMBED_BATCH_DELAY_MS,
     embedMaxRetries: parsed.ZOTEUS_EMBED_MAX_RETRIES,
-    transformersPath: parsed.ZOTEUS_TRANSFORMERS_PATH?.trim() || undefined,
+    transformersPath: pathSetting(parsed.ZOTEUS_TRANSFORMERS_PATH),
     ocr: parsed.ZOTEUS_OCR,
-    ocrPath: parsed.ZOTEUS_OCR_PATH?.trim() || undefined,
+    ocrPath: pathSetting(parsed.ZOTEUS_OCR_PATH),
     ocrMaxPages: parsed.ZOTEUS_OCR_MAX_PAGES,
     ocrLangs: parsed.ZOTEUS_OCR_LANGS,
     indexFulltext: parsed.ZOTEUS_INDEX_FULLTEXT,
@@ -588,8 +588,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ZoteusConfig {
     scholarProviders: parsed.ZOTEUS_SCHOLAR_PROVIDERS.split(',')
       .map((s) => s.trim())
       .filter(Boolean),
-    dataDir: parsed.ZOTEUS_DATA_DIR ?? defaultDataDir(env),
-    zoteroDataDir: parsed.ZOTERO_DATA_DIR ?? defaultZoteroDataDir(env),
+    dataDir: pathSetting(parsed.ZOTEUS_DATA_DIR) ?? defaultDataDir(env),
+    zoteroDataDir: pathSetting(parsed.ZOTERO_DATA_DIR) ?? defaultZoteroDataDir(env),
     contactEmail: parsed.ZOTEUS_CONTACT_EMAIL,
     openalexApiKey: parsed.ZOTEUS_OPENALEX_API_KEY,
     oaFetch: parsed.ZOTEUS_OA_FETCH,
@@ -600,7 +600,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ZoteusConfig {
     confirmBulkWrites: parsed.ZOTEUS_CONFIRM_BULK_WRITES,
     logLevel: parsed.ZOTEUS_LOG_LEVEL,
     logFormat: parsed.ZOTEUS_LOG_FORMAT,
-    logFile: parsed.ZOTEUS_LOG_FILE,
+    logFile: pathSetting(parsed.ZOTEUS_LOG_FILE),
     updateCheck: parsed.ZOTEUS_UPDATE_CHECK,
     dist: parsed.ZOTEUS_DIST,
     allowInsecureHttp: parsed.ZOTEUS_ALLOW_INSECURE_HTTP,

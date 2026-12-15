@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { loadConfig } from '../src/config.js';
+import { defaultDataDir, defaultZoteroDataDir, expandHome, pathSetting } from '../src/lib/paths.js';
 
 describe('loadConfig', () => {
   it('applies defaults with an empty env', () => {
@@ -297,6 +300,43 @@ describe('loadConfig', () => {
     expect(
       loadConfig({ ZOTEUS_DATA_DIR: '/tmp/zoteus-data' } as unknown as NodeJS.ProcessEnv).dataDir,
     ).toBe('/tmp/zoteus-data');
+  });
+
+  it('reads a leading ~ in every path setting as the home directory', () => {
+    // No shell sits between a JSON client config or Claude Desktop's extension settings
+    // and the server, so `~` arrives as a literal folder name unless Zoteus expands it.
+    const home = homedir();
+    const cfg = loadConfig({
+      ZOTEUS_TRANSFORMERS_PATH: '~/.zoteus-deps/node_modules',
+      ZOTEUS_OCR_PATH: ' ~/.zoteus-ocr ',
+      ZOTEUS_DATA_DIR: '~/zoteus-data',
+      ZOTERO_DATA_DIR: '~',
+      ZOTEUS_LOG_FILE: '~/zoteus.log',
+    } as unknown as NodeJS.ProcessEnv);
+    expect(cfg.transformersPath).toBe(join(home, '.zoteus-deps', 'node_modules'));
+    expect(cfg.ocrPath).toBe(join(home, '.zoteus-ocr'));
+    expect(cfg.dataDir).toBe(join(home, 'zoteus-data'));
+    expect(cfg.zoteroDataDir).toBe(home);
+    expect(cfg.logFile).toBe(join(home, 'zoteus.log'));
+    // The fallback that re-reads the raw environment agrees with the schema.
+    expect(defaultDataDir({ ZOTEUS_DATA_DIR: '~/zoteus-data' } as NodeJS.ProcessEnv)).toBe(
+      join(home, 'zoteus-data'),
+    );
+    expect(defaultZoteroDataDir({ ZOTERO_DATA_DIR: '~/Zotero' } as NodeJS.ProcessEnv)).toBe(
+      join(home, 'Zotero'),
+    );
+  });
+
+  it('leaves every other path as written', () => {
+    expect(expandHome('/opt/zoteus/node_modules', '/home/a')).toBe('/opt/zoteus/node_modules');
+    expect(expandHome('relative/dir', '/home/a')).toBe('relative/dir');
+    expect(expandHome('~other/dir', '/home/a')).toBe('~other/dir');
+    expect(expandHome('/srv/~/dir', '/home/a')).toBe('/srv/~/dir');
+    expect(expandHome('~', '/home/a')).toBe('/home/a');
+    expect(expandHome('~/x', '/home/a')).toBe(join('/home/a', 'x'));
+    expect(expandHome('~\\x', '/home/a')).toBe(join('/home/a', 'x'));
+    expect(pathSetting('   ')).toBeUndefined();
+    expect(pathSetting(undefined)).toBeUndefined();
   });
 
   it('refuses a scope it would otherwise have to guess', () => {

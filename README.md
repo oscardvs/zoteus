@@ -110,7 +110,7 @@ Keyword search works right away. Search by meaning needs an embedding model. Pic
   mkdir -p ~/.zoteus-deps && cd ~/.zoteus-deps && npm init -y && npm i @huggingface/transformers
   ```
 
-  Then set `ZOTEUS_TRANSFORMERS_PATH` to the full path of that `node_modules` folder, such as `/Users/you/.zoteus-deps/node_modules`. A `~` is not expanded.
+  Then set `ZOTEUS_TRANSFORMERS_PATH` to the full path of that `node_modules` folder, such as `/Users/you/.zoteus-deps/node_modules`.
 - **Ollama.** Set `ZOTEUS_EMBEDDINGS=ollama` ([setup](./docs/ollama.md)).
 - **An API.** Set `ZOTEUS_EMBEDDINGS=openai` with `OPENAI_API_KEY`, or `gemini` with `GEMINI_API_KEY`. Your text is sent to that provider.
 
