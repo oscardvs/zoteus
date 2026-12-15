@@ -4,6 +4,37 @@ All notable changes to Zoteus are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.27.0] - 2026-12-15
+
+### Added
+- **Refresh an index's metadata without rebuilding its full text (#137).**
+  `zotero_index action:"refresh"` now takes `scope:"metadata"`. It rewrites the metadata,
+  note and annotation passages of every item the index holds, keeps the PDF body passages
+  and their vectors, and embeds again only the passages whose text changed. This is how an
+  index built before 1.26.2 picks up the names of statutes, cases and emails (#134) without
+  re-embedding every PDF. An older index that holds items titled "(untitled)" now says so
+  in its status, with the call that fixes it. The refresh is refused, not turned into a
+  rebuild, when the index cannot be updated in place.
+
+### Fixed
+- **A leading `~` in a path setting now means your home folder.** Nothing between a JSON
+  client config or Claude Desktop's extension settings and Zoteus runs a shell, so
+  `ZOTEUS_TRANSFORMERS_PATH=~/.zoteus-deps/node_modules`, which the README suggested,
+  pointed at a folder named `~` and left on-device embeddings off.
+  `ZOTEUS_TRANSFORMERS_PATH`, `ZOTEUS_OCR_PATH`, `ZOTEUS_DATA_DIR`, `ZOTERO_DATA_DIR` and
+  `ZOTEUS_LOG_FILE` now expand `~`, `~/` and `~\`. If you had set `ZOTEUS_DATA_DIR` to a
+  path starting with `~` in such a config, your index was in a folder named `~` inside the
+  server's working directory, and Zoteus will now look in your home folder instead and
+  build a new one.
+- **Tool descriptions no longer say desktop writes need a cloud key.** Since 1.23.0 a
+  running Zotero 10 takes every write for your library and the group libraries it holds,
+  but several tool descriptions, `zotero_whoami`, the plugin and the extension settings
+  still told the model a key was needed, so it could send people to get one for nothing.
+- **The Claude plugin describes itself accurately.** It no longer calls every write
+  reversible (deleting goes to the trash, but an edit cannot be undone), and it no longer
+  promises that Word refreshes the citation fields Zoteus writes, which has not been
+  tested yet.
+
 ## [1.26.2] - 2026-12-07
 
 ### Fixed
