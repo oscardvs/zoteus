@@ -1,6 +1,6 @@
 # Zoteus for Claude
 
-Zoteus puts your [Zotero](https://www.zotero.org) library inside Claude. You can ask questions about the papers you have saved and get the answer with the exact passage and page number from your own PDFs. You can also format a reference list in any citation style, add a paper by its DOI or arXiv id, and tidy tags, collections and duplicates. Every change is shown first and is reversible.
+Zoteus puts your [Zotero](https://www.zotero.org) library inside Claude. You can ask questions about the papers you have saved and get the answer with the exact passage and page number from your own PDFs. You can also format a reference list in any citation style, add a paper by its DOI or arXiv id, and tidy tags, collections and duplicates. Claude shows you each change before it makes it, and deleting moves items to Zotero's trash.
 
 The plugin has two parts:
 
@@ -11,8 +11,18 @@ The plugin has two parts:
 |---|---|
 | `grounded-answers` | Answers from your library with a verbatim quotation and a page locator, and says so when only the abstract was available. |
 | `evidence-table` | Compares several sources on one question, writes a cited literature review, or audits a draft's citations against the PDFs. |
-| `citations` | Formats bibliographies in any CSL style, exports BibTeX or RIS, and writes Word documents with live Zotero citations. |
+| `citations` | Formats bibliographies in any CSL style, exports BibTeX or RIS, and writes Word documents with Zotero citation fields. |
 | `library-upkeep` | Imports papers, attaches open-access PDFs, merges duplicates, and handles tags, collections, highlights and trash, confirming each change first. |
+
+## Install
+
+In Claude Code 2.1.275 or later:
+
+```
+/plugin install zoteus --marketplace oscardvs/zoteus
+```
+
+In older versions, run `/plugin marketplace add oscardvs/zoteus`, then `/plugin install zoteus@zoteus`.
 
 ## Before you start
 
@@ -35,7 +45,7 @@ The plugin has two parts:
 
 ## What it runs, sends and stores
 
-When the plugin starts, it runs `npx -y @oscardvs/zoteus@1.23.1`. On first use, that downloads this exact published version of the package from the npm registry. The package is built from this repository and published with npm provenance.
+When the plugin starts, it runs `npx -y @oscardvs/zoteus` at the exact version pinned in `.mcp.json`. On first use, that downloads that published version of the package from the npm registry. The package is built from this repository and published with npm provenance.
 
 The server contacts only what a request needs:
 

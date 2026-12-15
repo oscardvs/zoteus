@@ -1,8 +1,8 @@
 {
   "name": "zoteus",
   "displayName": "Zoteus",
-  "version": "1.26.2",
-  "description": "Your Zotero library inside Claude: search by keyword or meaning, quote PDF passages with page numbers, format citations in any CSL style, add papers by DOI or arXiv id, and organize with reversible writes.",
+  "version": "1.27.0",
+  "description": "Your Zotero library inside Claude: search by keyword or meaning, quote PDF passages with page numbers, format citations in any CSL style, add papers by DOI or arXiv id, and organize your library.",
   "author": { "name": "Oscar Devos", "url": "https://github.com/oscardvs" },
   "homepage": "https://zoteus.com",
   "repository": "https://github.com/oscardvs/zoteus",
