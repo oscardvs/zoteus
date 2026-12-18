@@ -7,6 +7,15 @@ import { LibraryRouter } from '../../src/router/library-router.js';
 import { loadConfig } from '../../src/config.js';
 
 /**
+ * An empty index now answers with a keyword search of the library (`fallback:"keyword"`),
+ * which is one listing WITH the query's words. A build pages the library without them, so
+ * this is what "started no crawl" means now.
+ */
+function expectOnlyKeywordSearches(listItems: { mock: { calls: unknown[][] } }): void {
+  for (const call of listItems.mock.calls) expect(JSON.stringify(call)).toMatch(/"q":"/);
+}
+
+/**
  * The stamp has to name the library the crawl actually visited.
  *
  * `tests/features/search-library-guard.test.ts` proves the guard refuses a build for
@@ -219,11 +228,12 @@ describe('zotero_semantic_search is library-aware', () => {
     // crawled the group and stamped 'user'. A search no longer builds at all: the build is
     // zotero_index's, whose stamp is checked above.
     const res = await semanticSearch.handler({ q: 'anything' }, ctx);
-    expect(res.isError).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any)?.fallback).toBe('keyword');
     expect((res.structuredContent as any).autoBuild).toBe(false);
     expect(res.content[0]!.text).toContain('Run zotero_index action:"build" first');
 
-    expect(web.listItems).not.toHaveBeenCalled();
+    expectOnlyKeywordSearches(web.listItems as any);
     expect(search.isEmpty).toBe(true);
     expect(search.buildStatus().library).toBeUndefined();
   });

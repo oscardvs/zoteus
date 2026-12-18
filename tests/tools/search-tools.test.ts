@@ -3,10 +3,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import indexTool from '../../src/tools/index-tool.js';
 import semanticSearch from '../../src/tools/semantic-search.js';
+import { FAILURE_KIND } from '../../src/registry/registry.js';
 import { LibraryRouter } from '../../src/router/library-router.js';
 import { loadConfig } from '../../src/config.js';
 import { MemorySearchIndex, type SearchIndex } from '../../src/features/search/index-manager.js';
 import { FakeEmbeddingProvider } from '../../src/features/search/embeddings.js';
+
+/**
+ * An empty index now answers with a keyword search of the library (`fallback:"keyword"`),
+ * which is one listing WITH the query's words. A build pages the library without them, so
+ * this is what "started no crawl" means now.
+ */
+function expectOnlyKeywordSearches(listItems: { mock: { calls: unknown[][] } }): void {
+  for (const call of listItems.mock.calls) expect(JSON.stringify(call)).toMatch(/"q":"/);
+}
 
 const sampleItems = [
   { key: 'A', data: { itemType: 'journalArticle', title: 'Neural networks', abstractNote: 'deep learning' } },
@@ -66,11 +76,12 @@ describe('zotero_semantic_search', () => {
     await search.setPaused(true);
     const ctx = makeCtx(search);
     const res = await semanticSearch.handler({ q: 'anything' }, ctx);
-    expect(res.isError).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any)?.fallback).toBe('keyword');
     expect(res.structuredContent?.paused).toBe(true);
     expect(res.structuredContent?.autoBuild).toBe(false);
     expect(res.content[0].text).toMatch(/paused.*resume/i);
-    expect(ctx.web.listItems).not.toHaveBeenCalled();
+    expectOnlyKeywordSearches(ctx.web.listItems as any);
   });
 
   it('never builds on first use: an empty index gets the zotero_index call, auto_build or not', async () => {
@@ -81,16 +92,42 @@ describe('zotero_semantic_search', () => {
       const search = new MemorySearchIndex({ embedder: null });
       const ctx = makeCtx(search);
       const res = await semanticSearch.handler(args, ctx);
-      expect(res.isError).toBe(true);
+      expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any)?.fallback).toBe('keyword');
       expect(res.structuredContent?.autoBuild).toBe(false);
       expect(res.content[0].text).toContain('Run zotero_index action:"build" first');
-      expect(ctx.web.listItems).not.toHaveBeenCalled();
+      expectOnlyKeywordSearches(ctx.web.listItems as any);
       expect(search.isBuilding).toBe(false);
       expect(search.isEmpty).toBe(true);
       // An SDK client validates structuredContent against the output schema even on an
       // error, and replaces the whole answer with a schema error when it does not fit.
       expect(semanticSearch.outputSchema!.safeParse(res.structuredContent).success).toBe(true);
     }
+  });
+
+  it('answers an empty index with keyword matches, labelled as such, and still names the build', async () => {
+    const ctx = makeCtx(new MemorySearchIndex({ embedder: null }));
+    const res = await semanticSearch.handler({ q: 'neural networks' }, ctx);
+    expect(res.isError).toBeUndefined();
+    const sc = res.structuredContent as any;
+    expect(sc.fallback).toBe('keyword');
+    expect(sc.fallbackReason).toBe('index_empty');
+    expect(sc.hits.map((h: any) => h.itemKey)).toEqual(['A', 'B']);
+    expect(sc.hits[0]).toMatchObject({ title: 'Neural networks', score: 1 });
+    expect(res.content[0].text).toContain('Run zotero_index action:"build" first');
+    expect(res.content[0].text).toContain('not a search by meaning');
+    expect(semanticSearch.outputSchema!.safeParse(sc).success).toBe(true);
+  });
+
+  it('keeps the refusal, with its cause recorded, when the keyword search fails too', async () => {
+    const ctx = makeCtx(new MemorySearchIndex({ embedder: null }));
+    ctx.web.listItems = vi.fn(async () => {
+      throw new Error('Zotero is unreachable');
+    });
+    const res = await semanticSearch.handler({ q: 'anything' }, ctx);
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent?.hits).toEqual([]);
+    expect((res as any)[FAILURE_KIND]).toBe('index_empty');
   });
 
   it('answers once zotero_index has built the index it named', async () => {
@@ -106,7 +143,8 @@ describe('zotero_semantic_search', () => {
     const ctx = makeCtx(new MemorySearchIndex({ embedder: null }));
     await indexTool.handler({ action: 'build' }, ctx); // start one first
     const res = await semanticSearch.handler({ q: 'anything' }, ctx);
-    expect(res.isError).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any)?.fallback).toBe('keyword');
     expect(res.content[0].text).toMatch(/being built right now|status/i);
     await pollUntilSettled(ctx);
   });
@@ -114,10 +152,11 @@ describe('zotero_semantic_search', () => {
   it('returns a plain actionable error (and no build) with auto_build:false', async () => {
     const ctx = makeCtx(new MemorySearchIndex({ embedder: null }));
     const res = await semanticSearch.handler({ q: 'anything', auto_build: false }, ctx);
-    expect(res.isError).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any)?.fallback).toBe('keyword');
     expect(res.content[0].text).toMatch(/zotero_index/);
     expect(res.content[0].text).toMatch(/build/);
-    expect(ctx.web.listItems).not.toHaveBeenCalled();
+    expectOnlyKeywordSearches(ctx.web.listItems as any);
   });
 
   it('returns ranked hits once built', async () => {

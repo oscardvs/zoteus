@@ -195,6 +195,30 @@ export interface ToolDefinition<R extends AnyToolHandlerResult = ToolHandlerResu
 export type AnyToolDefinition = ToolDefinition<AnyToolHandlerResult>;
 
 /**
+ * Why a tool reported failure by returning (`isError: true`) rather than throwing: a short
+ * code such as `no_attachment`, recorded with the call in the log line and the usage log.
+ * Until this, every returned failure was recorded as plain `tool_error`, so the operator
+ * could see that a tool failed and never why. A symbol, so it never reaches the wire
+ * (JSON drops symbol keys) and never collides with a result field.
+ */
+export const FAILURE_KIND = Symbol('zoteus.failureKind');
+
+/**
+ * Tag a returned failure with its cause (see FAILURE_KIND). The code is a fixed word chosen
+ * by the tool, never text from the library, because it is logged.
+ */
+export function withFailureKind<R extends AnyToolHandlerResult>(result: R, kind: string): R {
+  (result as unknown as Record<symbol, unknown>)[FAILURE_KIND] = kind;
+  return result;
+}
+
+function failureKindOf(result: AnyToolHandlerResult | undefined): string | undefined {
+  if (!result?.isError) return undefined;
+  const kind = (result as unknown as Record<symbol, unknown>)[FAILURE_KIND];
+  return typeof kind === 'string' && /^[a-z0-9_]{1,40}$/.test(kind) ? `tool_error:${kind}` : 'tool_error';
+}
+
+/**
  * Build a successful result. The data is mirrored into a text content block (as
  * JSON) in addition to `structuredContent`, because many MCP clients (e.g. the
  * claude.ai web connector) surface only text content to the model and ignore
@@ -606,7 +630,7 @@ export function registerAllTools(
           const result = await def.handler(args, ctx);
           // A tool may report failure by returning rather than throwing, and those are
           // failures for anyone reading the numbers later.
-          observe(ctx, def, args, extra, started, result?.isError ? 'tool_error' : undefined);
+          observe(ctx, def, args, extra, started, failureKindOf(result));
           return result;
         } catch (err) {
           const message =

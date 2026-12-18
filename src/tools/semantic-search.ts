@@ -3,7 +3,8 @@ import { provenance } from './common-output.js';
 import type { ToolContext, ToolDefinition, ToolHandlerResult } from '../registry/registry.js';
 import { libraryArgs } from './common-args.js';
 import { defaultLibrarySplit } from './index-tool.js';
-import { okLibraryContent } from '../registry/registry.js';
+import { okLibraryContent, withFailureKind } from '../registry/registry.js';
+import searchItems from './search-items.js';
 import { canonicalLibraryToken, describeJobElsewhere, describeLibraryToken, type SearchHit } from '../features/search/backend.js';
 import {
   embedderNotice,
@@ -280,6 +281,62 @@ function buildCall(library: string): string {
 /** How to build an index for this library, as a sentence. */
 function buildHint(library: string): string {
   return `Build it with ${buildCall(library)}.`;
+}
+
+/**
+ * An index that is empty here cannot rank anything by meaning, but the library can still be
+ * searched by its words. Every empty-index answer used to end the call with `hits: []` and
+ * an error, which in a chat client is a dead end: the model has nothing to show, and the
+ * next step (a build of the whole library) takes minutes. So the same query also runs as a
+ * keyword search through zotero_search_items, and the answer is those items, labelled
+ * `fallback:"keyword"`, with the reason and the build call still in the text. When the
+ * keyword search fails too, the original refusal is returned unchanged.
+ */
+async function keywordInstead(
+  args: { q: string; limit?: number; library_type?: unknown; library_id?: unknown },
+  ctx: ToolContext,
+  refusal: ToolHandlerResult,
+  kind: string,
+): Promise<ToolHandlerResult> {
+  const tagged = withFailureKind(refusal, kind);
+  let keyword: ToolHandlerResult;
+  try {
+    keyword = (await searchItems.handler(
+      {
+        q: args.q,
+        limit: args.limit ?? 10,
+        top: true,
+        ...(args.library_type !== undefined ? { library_type: args.library_type } : {}),
+        ...(args.library_id !== undefined ? { library_id: args.library_id } : {}),
+      },
+      ctx,
+    )) as ToolHandlerResult;
+  } catch {
+    return tagged;
+  }
+  if (keyword.isError) return tagged;
+  const items = (keyword.structuredContent?.items as Array<Record<string, unknown>> | undefined) ?? [];
+  const hits = items
+    .filter((it) => typeof it.key === 'string')
+    .map((it, i) => ({
+      itemKey: it.key as string,
+      title: typeof it.title === 'string' && it.title ? it.title : '(untitled)',
+      snippet:
+        [it.creatorSummary, it.date].filter((v) => typeof v === 'string' && v).join(', ') ||
+        'Matched by keyword (title, creator or year).',
+      // Reciprocal rank: keyword search returns an order, not a score.
+      score: 1 / (i + 1),
+    }));
+  const why = refusal.content[0]?.text ?? '';
+  const meanwhile = hits.length
+    ? `Meanwhile, ${hits.length === 1 ? 'this item matches' : `these ${hits.length} items match`} the words of the query ` +
+      '(a keyword search through zotero_search_items, not a search by meaning).'
+    : 'A keyword search for the same words found nothing either. That does not mean the library has nothing on ' +
+      'the topic: try a few shorter keywords with zotero_search_items, or search by meaning once the index is built.';
+  return okLibraryContent(
+    { ...(refusal.structuredContent ?? {}), hits, fallback: 'keyword', fallbackReason: kind },
+    `${why} ${meanwhile}`,
+  );
 }
 
 const semanticSearch: ToolDefinition = {
@@ -604,48 +661,63 @@ const semanticSearch: ToolDefinition = {
       const elsewhere = index.jobElsewhere?.();
       if (elsewhere) {
         const s = index.buildStatus();
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `The semantic-search index${about} is still empty here. ${describeJobElsewhere(elsewhere)}`,
-            },
-          ],
-          structuredContent: { hits: [], ...s, autoBuild: false },
-          isError: true,
-        };
+        return keywordInstead(
+          args,
+          ctx,
+          {
+            content: [
+              {
+                type: 'text',
+                text: `The semantic-search index${about} is still empty here. ${describeJobElsewhere(elsewhere)}`,
+              },
+            ],
+            structuredContent: { hits: [], ...s, autoBuild: false },
+            isError: true,
+          },
+          'index_building_elsewhere',
+        );
       }
       // A build is already on its way (started here or via zotero_index): report progress.
       if (index.isBuilding) {
         const s = index.buildStatus();
-        return {
-          content: [
-            {
-              type: 'text',
-              text:
-                `The semantic-search index is being built right now — ${progressLine(s)}. ` +
-                'Poll zotero_index with action:"status" until state is "done", then retry this search.' +
-                embedderNotice(s),
-            },
-          ],
-          structuredContent: { hits: [], ...s, autoBuild: true },
-          isError: true,
-        };
+        return keywordInstead(
+          args,
+          ctx,
+          {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `The semantic-search index is being built right now — ${progressLine(s)}. ` +
+                  'Poll zotero_index with action:"status" until state is "done", then retry this search.' +
+                  embedderNotice(s),
+              },
+            ],
+            structuredContent: { hits: [], ...s, autoBuild: true },
+            isError: true,
+          },
+          'index_building',
+        );
       }
       if (index.isPaused) {
         const s = index.buildStatus();
-        return {
-          content: [
-            {
-              type: 'text',
-              text:
-                'The semantic-search index is empty and index work is paused. Call zotero_index with ' +
-                'action:"resume", then explicitly start a build; this search will not resume it automatically.',
-            },
-          ],
-          structuredContent: { hits: [], ...s, autoBuild: false },
-          isError: true,
-        };
+        return keywordInstead(
+          args,
+          ctx,
+          {
+            content: [
+              {
+                type: 'text',
+                text:
+                  'The semantic-search index is empty and index work is paused. Call zotero_index with ' +
+                  'action:"resume", then explicitly start a build; this search will not resume it automatically.',
+              },
+            ],
+            structuredContent: { hits: [], ...s, autoBuild: false },
+            isError: true,
+          },
+          'index_paused',
+        );
       }
       // Nothing here starts a build, on purpose. This tool is declared read-only, so clients
       // run it without asking and ZOTEUS_READ_ONLY keeps it, and a first-use build is a crawl
@@ -654,19 +726,24 @@ const semanticSearch: ToolDefinition = {
       // caller is handed the exact call, for the library they named.
       const s = index.buildStatus();
       const call = requested ? buildCall(canonicalLibraryToken(requested)) : 'zotero_index action:"build"';
-      return {
-        content: [
-          {
-            type: 'text',
-            text:
-              `The search index${about} is empty. Run ${call} first, poll zotero_index action:"status" ` +
-              'until state is "done", then retry this search.' +
-              embedderNotice(s),
-          },
-        ],
-        structuredContent: { hits: [], ...s, autoBuild: false },
-        isError: true,
-      };
+      return keywordInstead(
+        args,
+        ctx,
+        {
+          content: [
+            {
+              type: 'text',
+              text:
+                `The search index${about} is empty. Run ${call} first, poll zotero_index action:"status" ` +
+                'until state is "done", then retry this search.' +
+                embedderNotice(s),
+            },
+          ],
+          structuredContent: { hits: [], ...s, autoBuild: false },
+          isError: true,
+        },
+        'index_empty',
+      );
     }
     const status = index.buildStatus();
     // One index file holds one library. When the caller names a library this index does not
