@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { registerAllTools, type ToolContext } from '../../src/registry/registry.js';
+import { registerAllTools, withFailureKind, type AnyToolDefinition, type ToolContext } from '../../src/registry/registry.js';
 import { createMetrics } from '../../src/lib/metrics.js';
 import { tools } from '../../src/tools/index.js';
 import type { UsageEvent, UsageRecorder } from '../../src/lib/usage/event.js';
@@ -102,5 +102,27 @@ describe('tool call instrumentation', () => {
     expect(metrics.snapshot()['tool_calls_total{outcome="error",tool="zotero_search_items"}']).toBe(
       1,
     );
+  }, 20_000);
+
+  it('records why a tool reported failure, and keeps the code off the wire', async () => {
+    const { ctx, events } = harness(ONE_HIT);
+    const refusing: AnyToolDefinition = {
+      name: 'zotero_test_refusal',
+      title: 'Refuses',
+      description: 'Test tool that always refuses.',
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+      handler: async () => withFailureKind({ content: [{ type: 'text', text: 'Nothing to do.' }], isError: true }, 'nothing_to_do'),
+    };
+    const server = new McpServer({ name: 'zoteus-test', version: '0.0.0' }, { capabilities: { tools: {} } });
+    registerAllTools(server, [refusing], ctx);
+    const [clientT, serverT] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'test', version: '0.0.0' });
+    await Promise.all([server.connect(serverT), client.connect(clientT)]);
+
+    const res = await client.callTool({ name: 'zotero_test_refusal', arguments: {} });
+    expect((res as { isError?: boolean }).isError).toBe(true);
+    expect(events[0]).toMatchObject({ ok: false, errorKind: 'tool_error:nothing_to_do' });
+    expect(JSON.stringify(res)).not.toContain('nothing_to_do');
   }, 20_000);
 });
