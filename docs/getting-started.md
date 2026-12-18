@@ -239,9 +239,10 @@ administrator can turn plugins off.
    <https://chatgpt.com/plugins/plugin_asdk_app_6adcac3c4d8c81918b04f04ec0640974>, or click
    **Plugins** in the left sidebar and search for **Zoteus**.
 2. Click **Install plugin**, then **Connect Zoteus**.
-3. A window opens on the Zoteus page *Connect ChatGPT to Zoteus* and asks for your
-   subscription key, then sends you to zotero.org to sign in and approve access to your
-   library. Untick write access there if you want ChatGPT to read your library but never
+3. A window opens on the Zoteus page *Connect ChatGPT to your Zotero library* and asks for
+   your licence key. No key yet? Click **Open zoteus.com**, start the trial there, and paste
+   the key from Polar's email back into this window, which stays valid for an hour. Zoteus
+   then sends you to zotero.org to sign in and approve access to your library. Untick write access there if you want ChatGPT to read your library but never
    change it. Approve, and you land back in ChatGPT.
 
 To use it, start a chat and ask as you normally would; ChatGPT uses Zoteus when the question

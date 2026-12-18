@@ -41,7 +41,7 @@ Once Zoteus is connected, ask things like:
 - **Look at pages.** Figures, tables and scanned PDFs come back as images.
 - **Cite** in any CSL style.
 - **Add papers** by DOI or arXiv id, import BibTeX and RIS, merge duplicates.
-- **Write back** notes, tags, collections and highlights. Deleting moves things to the trash.
+- **Write back** notes, tags, collections, highlights, extraction tables and links between related papers. Deleting moves things to the trash.
 - **Check a draft** for citations that aren't in your library and quotes that don't match the source.
 - **Screen with a team**: include and exclude decisions per reviewer, Cohen's kappa, PRISMA counts.
 - **Follow the literature**: references, citing papers, open-access copies and retraction notices, from OpenAlex and Crossref.
@@ -54,7 +54,7 @@ Zoteus is free and open source on your own computer, with every feature included
 
 **Claude Desktop.** Download the bundle for your system from the [latest release](https://github.com/oscardvs/zoteus/releases/latest) (`zoteus-macos.mcpb`, `zoteus-windows.mcpb` or `zoteus-linux.mcpb`) and double-click it.
 
-**ChatGPT.** Open [Zoteus in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6adcac3c4d8c81918b04f04ec0640974), click **Install plugin** and sign in with your Zotero account. This runs on [hosted Zoteus](https://zoteus.com/pricing), which has a 14-day free trial.
+**ChatGPT.** Zoteus runs in ChatGPT on [hosted Zoteus](https://zoteus.com/pricing). Start the 14-day free trial there to get a licence key. Then open [Zoteus in ChatGPT](https://chatgpt.com/plugins/plugin_asdk_app_6adcac3c4d8c81918b04f04ec0640974), click **Install plugin**, paste the key and sign in with your Zotero account.
 
 **Claude Code**
 
