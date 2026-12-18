@@ -4,6 +4,47 @@ All notable changes to Zoteus are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.28.0] - 2026-12-18
+
+### Added
+- **Attach a PDF you uploaded in ChatGPT (#143).** `zotero_attach_file` takes a new `file`
+  argument, declared to ChatGPT as a file parameter, so a PDF dropped into the chat goes
+  straight into Zotero. Before, ChatGPT could only pass a path on its own sandbox, which a
+  remote server cannot read. The temporary download link ChatGPT provides is never stored.
+- **`zotero_get_fulltext` reads saved web pages** (HTML snapshots, plain or zipped), and
+  when an item's first attachment has no readable text it tries the next one, skipping web
+  links that store no file.
+
+### Changed
+- **"Nothing to read" and "nothing to attach" are answers, not errors.** An item with no
+  readable full text now returns `mode:"unavailable"` with a `reason`, a next step and the
+  item's abstract (labelled as the abstract, never as the body). `find_oa` returns an
+  `outcome` such as `no_oa_copy`, `oa_no_pdf_link` (open access with only a landing page,
+  which used to be reported as paywalled) or `already_has_pdf`. Real failures (wrong key,
+  API errors, uploads that fail) are still errors.
+- **`zotero_semantic_search` answers an index that is empty or still building with keyword
+  matches**, marked `fallback:"keyword"`, instead of an error with no results. The build
+  call is still named.
+- **A search query's embedding gives up after about 8 seconds** (one retry) and the search
+  ranks by keyword, instead of waiting out a rate limit for up to three minutes. Index
+  builds keep their patient retry policy.
+- `page_range` accepts `3`, `"pp. 3-7"` and `"3 to 7"` and is checked before anything is
+  downloaded; `max_chars` and `max_passages` outside their range are clamped, not refused.
+
+### Fixed
+- **A full Zotero storage no longer leaves an empty attachment behind.** A failed upload
+  deletes the attachment it created, and a 413 says Zotero file storage is full instead of
+  blaming the batch size. The empty attachment made every later `find_oa` on that item
+  answer "already has a PDF".
+- **Downloads send a User-Agent** (`zoteus/<version>`). Some repositories, Zenodo among
+  them, refuse a request without one.
+- **A `url` that serves a web page is refused** instead of being stored as an `.html`
+  attachment, unless `content_type` asks for it.
+- On a remote server, no message suggests `path` any more, and a file that is not in Zotero
+  cloud storage (WebDAV or a linked file) is explained as such instead of as a wrong key.
+- Every tool failure is now logged with a short reason code (`tool_error:<code>`), so an
+  operator can see why calls fail, not only that they did.
+
 ## [1.27.0] - 2026-12-15
 
 ### Added
