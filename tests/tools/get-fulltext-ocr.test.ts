@@ -141,7 +141,11 @@ describeRendered('a PDF with no text layer, without OCR', () => {
   it('says it is a scan, how many pages, and what would read it', async () => {
     const pdfs = SCANS!;
     const res = await getFulltext.handler({ item_key: 'PARENT01', query: 'anything' }, ctx({}, pdfs.three));
-    expect(res.isError).toBe(true);
+    // A scan is a fact about the file, answered as such: not a tool failure.
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any).mode).toBe('unavailable');
+    expect((res.structuredContent as any).reason).toBe('no_text_layer');
+    expect((res.structuredContent as any).nextStep).toContain('ocr:true');
     const text = textOf(res);
     // Which: a scan, not a corrupt file.
     expect(text).toContain('scan, not a corrupt file');
@@ -165,7 +169,10 @@ describeRendered('a PDF with no text layer, without OCR', () => {
       { item_key: 'PARENT01' },
       ctx({ config: { dataDir: DATA, ocr: 'off', ocrMaxPages: 8, ocrLangs: 'eng' } }, pdfs.three),
     );
-    expect(res.isError).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any).reason).toBe('no_text_layer');
+    // OCR cannot run here, so the next step is the one that needs no engine.
+    expect((res.structuredContent as any).nextStep).toContain('zotero_pdf_images');
     const text = textOf(res);
     expect(text).toContain('npm i tesseract.js');
     expect(text).toContain('ZOTEUS_OCR=auto');
@@ -178,7 +185,8 @@ describeRendered('a PDF with no text layer, without OCR', () => {
       { item_key: 'PARENT01' },
       ctx({ remoteCaller: true, config: { dataDir: DATA, ocr: 'off', ocrMaxPages: 8, ocrLangs: 'eng' } }, pdfs.three),
     );
-    expect(res.isError).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any).reason).toBe('no_text_layer');
     const text = textOf(res);
     expect(text).toContain('only its operator can turn it on');
     expect(text).not.toContain('npm i');

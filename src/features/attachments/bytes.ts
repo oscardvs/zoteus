@@ -3,6 +3,7 @@ import { basename, join } from 'node:path';
 import type { ToolContext } from '../../registry/registry.js';
 import { ensureLocalApi, isPersonalLibrary } from '../../registry/registry.js';
 import type { LibraryRef } from '../../api/web-client.js';
+import { ZoteroApiError } from '../../api/errors.js';
 
 /**
  * Reading an attachment's bytes, from whichever side of Zoteus can reach them.
@@ -54,6 +55,14 @@ export interface LoadAttachmentBytesResult {
   tooLarge?: boolean;
   /** Why each source that was tried could not answer (in the order they were tried). */
   reasons: string[];
+  /**
+   * What the cloud said when it was the last door, for a caller that has to tell "there is
+   * no file" from "the file could not be fetched": `missing` is a 404 or an empty body (the
+   * attachment exists, so Zotero storage simply holds no copy: a WebDAV or linked file), `failed`
+   * is any other refusal or fault (throttling, a server error, a timeout, a key without file
+   * access), and `no-key` means it was never asked. Absent when the cloud was not reached.
+   */
+  cloud?: 'missing' | 'failed' | 'no-key';
 }
 
 /** Zotero's own bookkeeping inside a storage folder; never the attachment itself. */
@@ -99,17 +108,18 @@ export async function loadAttachmentBytes(
   //    hand-built one, e.g. a test); a probed one that found no key does not.
   if (ctx.capabilities?.cloud === null) {
     reasons.push('no cloud API key is configured, so it could not be downloaded');
-    return { reasons };
+    return { reasons, cloud: 'no-key' };
   }
   try {
     const lib = opts.library ?? ctx.router.defaultLibrary();
     const { bytes } = await ctx.web.downloadFileBytes(lib, key);
     if (bytes.byteLength) return { bytes, source: 'cloud', reasons };
     reasons.push('Zotero storage returned an empty file');
+    return { reasons, cloud: 'missing' };
   } catch (e) {
     reasons.push(`it could not be downloaded from Zotero storage (${why(e)})`);
+    return { reasons, cloud: e instanceof ZoteroApiError && e.status === 404 ? 'missing' : 'failed' };
   }
-  return { reasons };
 }
 
 /**
