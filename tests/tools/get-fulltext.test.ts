@@ -236,8 +236,12 @@ describe('zotero_get_fulltext PDF fallback (unindexed attachments)', () => {
       },
     });
     const res = await getFulltext.handler({ item_key: 'PARENT01' }, c);
-    expect(res.isError).toBe(true);
+    // An answer, not a failure: the file is simply too big to parse here.
+    expect(res.isError).toBeFalsy();
     expect(c.web.downloadFileBytes).not.toHaveBeenCalled();
+    const sc = res.structuredContent as any;
+    expect(sc.mode).toBe('unavailable');
+    expect(sc.reason).toBe('too_large');
     const text = (res.content ?? []).map((x: { text: string }) => x.text).join('\n');
     expect(text).toMatch(/larger than|limit|MB/i);
   });
@@ -444,7 +448,9 @@ describe('zotero_get_fulltext local extraction sources', () => {
       web: { getFullText: vi.fn(async () => null) },
     });
     const res = await getFulltext.handler({ item_key: 'PARENT01' }, c);
-    expect(res.isError).toBe(true);
+    // No source has the file and none failed for a reason worth retrying: an answer.
+    expect(res.isError).toBeFalsy();
+    expect((res.structuredContent as any).reason).toBe('no_cloud_copy');
     const text = (res.content ?? []).map((x: any) => x.text).join('\n');
     expect(text).toMatch(/desktop app could not read it/);
     expect(text).toMatch(/no cloud API key/);

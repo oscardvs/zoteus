@@ -171,7 +171,7 @@ interface ZipEntry {
   localHeaderOffset: number;
 }
 
-interface ZipArchive {
+export interface ZipArchive {
   names(): string[];
   /** The entry's bytes, or undefined when it is absent or cannot be inflated. */
   read(name: string): Uint8Array | undefined;
@@ -188,7 +188,7 @@ const MAX_EOCD_SEARCH = 22 + 0xffff;
  * can be trusted: a local header may declare zeroes and defer the real numbers to a data
  * descriptor after the entry, and streaming writers routinely do.
  */
-function readZip(bytes: Uint8Array): ZipArchive | null {
+export function readZip(bytes: Uint8Array): ZipArchive | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const eocd = findEocd(view, bytes.byteLength);
   if (eocd < 0) return null;
