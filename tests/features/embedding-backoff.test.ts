@@ -181,6 +181,32 @@ describe('an embedding request that is rate-limited', () => {
     expect(fetchMock).toHaveBeenCalledTimes(EMBED_RETRY_TOTAL_MS / EMBED_RETRY_MAX_WAIT_MS + 1);
   });
 
+  it('gives a search query one retry and a short budget, where a build batch waits it out', async () => {
+    // A query is a person waiting in a chat, and the search falls back to keyword ranking
+    // without it; a build batch has minutes to spare. Same endpoint, different patience.
+    const fetchMock = vi.fn().mockResolvedValue(answer(429, {}, { 'retry-after': '30' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const provider = new ApiEmbeddingProvider('openai', 'sk-test', { logger: silentLogger, maxRetries: 5, random: () => 0 });
+
+    await expect(withoutWaiting(() => provider.embed(['what is attention'], 'query'))).rejects.toThrow(
+      /embeddings failed \(429\)/,
+    );
+    // Retry-After asks for 30 s, more than the whole query budget, so not even the one retry
+    // is spent waiting for it.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).signal).toBeInstanceOf(AbortSignal);
+
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValueOnce(answer(429)).mockResolvedValueOnce(answer(200, embeddings(1)));
+    expect(await withoutWaiting(() => provider.embed(['what is attention'], 'query'))).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(answer(200, embeddings(1)));
+    await withoutWaiting(() => provider.embed(['a passage']));
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).signal).toBeUndefined();
+  });
+
   it('never retries the oversized-batch 400, which would be oversized again', async () => {
     const fetchMock = vi.fn().mockResolvedValue(answer(400, { error: { message: 'too many tokens' } }));
     vi.stubGlobal('fetch', fetchMock);

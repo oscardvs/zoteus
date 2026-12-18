@@ -305,6 +305,20 @@ export const EMBED_RETRY_MAX_WAIT_MS = 60_000;
 export const EMBED_RETRY_TOTAL_MS = 180_000;
 
 /**
+ * The policy for embedding a search QUERY through an API provider, which is a different
+ * request from embedding a build batch even though it hits the same endpoint. A build can
+ * afford to sit out a rate limit for minutes; a query is a person waiting in a chat, and the
+ * search already falls back to keyword ranking when the query cannot be embedded. Under the
+ * build policy one rate-limited query could wait up to EMBED_RETRY_TOTAL_MS, and with no
+ * timeout on the fetch itself a stalled connection waited for as long as Node let it. So a
+ * query gets one retry, a timeout per attempt, and a total budget small enough that the
+ * keyword answer still arrives while the person is looking.
+ */
+export const QUERY_EMBED_MAX_RETRIES = 1;
+export const QUERY_EMBED_TIMEOUT_MS = 8_000;
+export const QUERY_EMBED_BUDGET_MS = 8_000;
+
+/**
  * Whether an HTTP status is worth trying again.
  *
  * 429 is the one this exists for. 5xx joins it because a gateway hiccup is no more the
@@ -915,6 +929,8 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
 export interface EmbedBackoffOptions {
   /** Retries a rate-limited or 5xx request gets (see DEFAULT_EMBED_MAX_RETRIES). */
   maxRetries?: number;
+  /** Ceiling on the total time spent waiting between attempts (default EMBED_RETRY_TOTAL_MS). */
+  totalBudgetMs?: number;
   /** Where the backoff announces itself; without one the waits are silent. */
   logger?: Logger;
   /** Injectable jitter source (tests). Defaults to Math.random. */
@@ -976,7 +992,7 @@ export async function requestWithBackoff(
     const fatal = written !== undefined || (res !== undefined && !retryableEmbedStatus(res.status));
     const wait = embedBackoffMs(attempt, parseRetryAfter(res?.headers.get('retry-after')), random);
     const spent = waited + wait;
-    if (fatal || attempt > retries || spent > EMBED_RETRY_TOTAL_MS) {
+    if (fatal || attempt > retries || spent > (opts.totalBudgetMs ?? EMBED_RETRY_TOTAL_MS)) {
       if (networkError) throw written ? new Error(written) : networkError;
       const explained = res ? await opts.statusFailure?.(res) : undefined;
       if (explained) throw new Error(explained);
@@ -1030,31 +1046,48 @@ export class ApiEmbeddingProvider implements EmbeddingProvider {
     this.model = (opts.model?.trim() || DEFAULT_API_MODELS[kind]).replace(/^models\//, '');
   }
 
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], kind: EmbedKind = 'passage'): Promise<number[][]> {
     if (texts.length === 0) return [];
     const size = Math.max(1, this.opts.batchSize ?? texts.length);
     const out: number[][] = [];
     for (let i = 0; i < texts.length; i += size) {
-      out.push(...(await this.embedBatch(texts.slice(i, i + size))));
+      out.push(...(await this.embedBatch(texts.slice(i, i + size), kind)));
       if (i + size < texts.length) await batchPause(this.opts.batchDelayMs);
     }
     return out;
   }
 
-  /** One request, retried through {@link requestWithBackoff}, the policy every provider shares. */
-  private request(label: string, send: () => Promise<Response>): Promise<Response> {
-    return requestWithBackoff(label, send, this.opts);
+  /**
+   * One request, retried through {@link requestWithBackoff}, the policy every provider
+   * shares, cut down to the query policy (QUERY_EMBED_*) when a search is waiting on it.
+   */
+  private request(label: string, send: () => Promise<Response>, kind: EmbedKind): Promise<Response> {
+    if (kind !== 'query') return requestWithBackoff(label, send, this.opts);
+    return requestWithBackoff(label, send, {
+      ...this.opts,
+      maxRetries: Math.min(this.opts.maxRetries ?? QUERY_EMBED_MAX_RETRIES, QUERY_EMBED_MAX_RETRIES),
+      totalBudgetMs: QUERY_EMBED_BUDGET_MS,
+    });
+  }
+
+  /** A fresh per-attempt timeout for a query, none for a build batch. */
+  private signal(kind: EmbedKind): AbortSignal | undefined {
+    return kind === 'query' ? AbortSignal.timeout(QUERY_EMBED_TIMEOUT_MS) : undefined;
   }
 
   /** One request. Providers reject an oversized batch whole, hence the caller's batching. */
-  private async embedBatch(texts: string[]): Promise<number[][]> {
+  private async embedBatch(texts: string[], kind: EmbedKind): Promise<number[][]> {
     if (this.kind === 'openai') {
-      const res = await this.request('OpenAI', () =>
-        fetch('https://api.openai.com/v1/embeddings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
-          body: JSON.stringify({ model: this.model, input: texts }),
-        }),
+      const res = await this.request(
+        'OpenAI',
+        () =>
+          fetch('https://api.openai.com/v1/embeddings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
+            body: JSON.stringify({ model: this.model, input: texts }),
+            signal: this.signal(kind),
+          }),
+        kind,
       );
       const json = (await res.json()) as any;
       return json.data.map((d: any) => d.embedding);
@@ -1063,14 +1096,18 @@ export class ApiEmbeddingProvider implements EmbeddingProvider {
     // the part of a request that gets logged — by proxies, by error causes, by anything
     // that prints which endpoint failed — and Google accepts x-goog-api-key everywhere
     // ?key= works.
-    const res = await this.request('Gemini', () =>
-      fetch(`https://generativelanguage.googleapis.com/v1beta/models/${this.model}:batchEmbedContents`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
-        body: JSON.stringify({
-          requests: texts.map((t) => ({ model: `models/${this.model}`, content: { parts: [{ text: t }] } })),
+    const res = await this.request(
+      'Gemini',
+      () =>
+        fetch(`https://generativelanguage.googleapis.com/v1beta/models/${this.model}:batchEmbedContents`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
+          body: JSON.stringify({
+            requests: texts.map((t) => ({ model: `models/${this.model}`, content: { parts: [{ text: t }] } })),
+          }),
+          signal: this.signal(kind),
         }),
-      }),
+      kind,
     );
     const json = (await res.json()) as any;
     return json.embeddings.map((e: any) => e.values);
