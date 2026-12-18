@@ -67,20 +67,32 @@ So the version travels with the file rather than being flattened away:
 
 Pass your own `title` to override the generated one.
 
-## What it refuses, and why
+## When nothing is attached, and why
 
-Each refusal is a different fact, and none of them is reported as any of the others:
+Each answer is a different fact, and none of them is reported as any of the others. The
+ordinary ones are results, not errors: `outcome` names which one it was, the summary starts
+"Nothing was attached", and the result carries any link to hand the user. Running `find_oa`
+over a whole reading list therefore reads as a list of answers, not a list of failures.
 
-| Situation | What Zoteus says |
-| --- | --- |
-| The item has no DOI | It records no DOI, so there is nothing to search by. Attach with `url` or `path`, or put the DOI on the item |
-| OpenAlex reports the work is closed | No open-access copy of that DOI. Get the PDF through your institution |
-| OpenAlex has no record of the DOI | It cannot say whether a free copy exists. Check the DOI |
-| OpenAlex returned an error | The provider failed. That is **not** evidence there is no free copy. Retry shortly |
-| The item already has a PDF | Nothing is downloaded, and the existing attachment's key is named |
-| What the link served is not a PDF | Nothing is attached, and the served content type and byte count are quoted |
+| `outcome` | Situation | What Zoteus says |
+| --- | --- | --- |
+| `already_has_pdf` | The item already has a PDF | Nothing is downloaded; `attachment` is the existing PDF's key |
+| `no_doi` | The item has no DOI | There is nothing to search by. Attach by hand, or put the DOI on the item |
+| `no_oa_record` | OpenAlex has no record of the DOI | It cannot say whether a free copy exists. Check the DOI |
+| `no_oa_copy` | OpenAlex reports the work is closed | No open-access copy of that DOI. Get the PDF through your institution |
+| `oa_no_pdf_link` | OpenAlex says the work is open but names only a web page | The page is returned as `landingPage`; the work is **not** called paywalled |
+| `oa_download_blocked` | A free PDF exists but its host refused it, or served something that is not a PDF | The link is returned as `oaUrl`, and `blockedBy` says what stopped it (`http_403`, `not_a_pdf`, ...) |
 
-That last one is the important one. A sign-in page or a "verify you are human"
+"Attach by hand" depends on where Zoteus runs. On a local install that is `url` or `path`. On
+a remote or hosted server `path` is the server's disk, so the advice is `file` (a PDF the
+user uploads in the chat; ChatGPT passes it to the tool directly) or `url` with a direct link
+to the PDF.
+
+What stays an **error**: bad arguments, a parent key that does not exist, OpenAlex failing
+(that is **not** evidence there is no free copy; retry shortly), a repository host that could
+not be reached at all, and a failed write or upload.
+
+The `not_a_pdf` case is the important one. A sign-in page or a "verify you are human"
 interstitial is frequently served with `Content-Type: application/pdf`, and stored as the
 item's full text it would then be read as the paper by `zotero_get_fulltext` and indexed by
 `zotero_semantic_search`. So the decision is made from the bytes alone: no `%PDF-` header

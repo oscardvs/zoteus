@@ -52,6 +52,26 @@ describe('attachments', () => {
     await rm(fp);
   });
 
+  // The item exists before the bytes are sent, so a caller that wants to undo a failed
+  // upload needs the key before the failure, not from it.
+  it('hands the new key to onCreated before any byte is sent', async () => {
+    const seen: string[] = [];
+    const web = fakeWeb({
+      requestUpload: vi.fn(async () => {
+        expect(seen).toEqual(['ATT1']);
+        throw Object.assign(new Error('Zotero file storage is full.'), { status: 413 });
+      }),
+    });
+    await expect(
+      uploadAttachmentBytes(web, lib, {
+        bytes: new Uint8Array([1]),
+        filename: 'paper.pdf',
+        onCreated: (key) => seen.push(key),
+      }),
+    ).rejects.toThrow(/storage is full/);
+    expect(seen).toEqual(['ATT1']);
+  });
+
   it('uploads in-memory bytes without touching the filesystem', async () => {
     const web = fakeWeb();
     const r = await uploadAttachmentBytes(web, lib, {

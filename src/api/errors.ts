@@ -43,6 +43,9 @@ export interface RequestContext {
 
 const KEY_SETTINGS_URL = 'https://www.zotero.org/settings/keys';
 
+/** Where a Zotero account's file-storage use and plan are managed. */
+export const STORAGE_SETTINGS_URL = 'https://www.zotero.org/settings/storage';
+
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** The library a Zotero API path addresses, or null for the key and schema endpoints. */
@@ -154,6 +157,17 @@ export function actionableMessage(
       return `The object changed on the server since you fetched it${v ? ` (current version ${v})` : ''}. Re-fetch it with zotero_get_item and retry the write with the new version.`;
     }
     case 413:
+      // The upload authorization step (POST .../items/<key>/file) answers 413 when the file
+      // would take the library owner past their storage quota. Advising a smaller batch there
+      // sent callers retrying a one-file request that can never fit.
+      if (/\/items\/[^/?]+\/file(?:\?|$)/.test(req?.url ?? '')) {
+        const lib = libraryOf(req?.url);
+        return (
+          `Zotero file storage is full${detail}: this file would take the library owner past their storage quota, so Zotero refused it. ` +
+          `Free up space or add storage at ${STORAGE_SETTINGS_URL}` +
+          (lib?.type === 'group' ? ' (a group library uses its owner\'s storage).' : '.')
+        );
+      }
       return `Request too large${detail}. Reduce batch size to <= 50 objects, or the file exceeds your storage quota.`;
     case 428:
       return `Missing precondition${detail}. A version (If-Unmodified-Since-Version) is required for this write.`;

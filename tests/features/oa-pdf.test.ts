@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { bestOaPdf } from '../../src/features/scholar/openalex.js';
+import { bestOaPdf, openAccessAnswer } from '../../src/features/scholar/openalex.js';
 import { ScholarGraph } from '../../src/features/scholar/graph.js';
 import { RateLimitedFetcher } from '../../src/api/http.js';
-import { OaFetchError, fetchOaPdf, setOaHostLookup } from '../../src/features/oa/fetch.js';
+import { DOWNLOAD_USER_AGENT, OaFetchError, fetchOaPdf, setOaHostLookup } from '../../src/features/oa/fetch.js';
 import { itemDoi } from '../../src/features/oa/discover.js';
 import { oaAttachmentTitle, oaQualifier, versionCaveat } from '../../src/features/oa/provenance.js';
 import { textPagePdf } from '../fixtures/pdf.js';
@@ -128,6 +128,61 @@ const OA_WORK = {
   open_access: { is_oa: true, oa_url: 'https://arxiv.org/pdf/2501.12345v1' },
   best_oa_location: ARXIV,
 };
+
+/**
+ * `bestOaPdf` answers null for two different works: a closed one, and an open one whose
+ * only free copy is a landing page. Reporting the second as "no open-access copy ...
+ * paywall" was false for 7 of 40 failed attaches in one sample.
+ */
+describe('openAccessAnswer keeps "open, but no PDF link" apart from "closed"', () => {
+  const ZENODO = {
+    is_oa: true,
+    version: 'publishedVersion',
+    license: 'cc-by',
+    pdf_url: null,
+    landing_page_url: 'https://zenodo.org/records/123',
+    source: { display_name: 'Zenodo' },
+  };
+
+  it('passes a PDF through, as bestOaPdf picks it', () => {
+    const a = openAccessAnswer({ open_access: { is_oa: true }, best_oa_location: ARXIV, locations: [ARXIV] });
+    expect(a.isOa).toBe(true);
+    expect(a.pdf?.url).toBe(ARXIV.pdf_url);
+    expect(a.landing).toBeUndefined();
+  });
+
+  it('names OpenAlex\'s own oa_url as the landing page, with the provenance of the location that has it', () => {
+    const a = openAccessAnswer({
+      open_access: { is_oa: true, oa_url: 'https://zenodo.org/records/123' },
+      best_oa_location: ZENODO,
+      primary_location: CLOSED_PUBLISHER,
+      locations: [CLOSED_PUBLISHER, ZENODO],
+    });
+    expect(a).toMatchObject({ pdf: null, isOa: true });
+    expect(a.landing).toMatchObject({ url: 'https://zenodo.org/records/123', source: 'Zenodo', version: 'published', licence: 'cc-by' });
+  });
+
+  it('falls back to the best open location\'s landing page, never a closed one\'s', () => {
+    const a = openAccessAnswer({
+      open_access: { is_oa: true, oa_url: null },
+      best_oa_location: null,
+      primary_location: CLOSED_PUBLISHER,
+      locations: [CLOSED_PUBLISHER, ZENODO],
+    });
+    expect(a.landing?.url).toBe('https://zenodo.org/records/123');
+  });
+
+  it('says nothing about a page when OpenAlex names none', () => {
+    const a = openAccessAnswer({ open_access: { is_oa: true }, locations: [] });
+    expect(a).toEqual({ pdf: null, isOa: true });
+  });
+
+  it('is closed when OpenAlex says closed, or says nothing', () => {
+    expect(openAccessAnswer({ open_access: { is_oa: false }, best_oa_location: ZENODO })).toEqual({ pdf: null, isOa: false });
+    expect(openAccessAnswer({})).toEqual({ pdf: null, isOa: false });
+    expect(openAccessAnswer(null)).toEqual({ pdf: null, isOa: false });
+  });
+});
 
 describe('ScholarGraph open access', () => {
   it('attaches the open-access block to a lookup without a second request', async () => {
@@ -276,5 +331,39 @@ describe('fetchOaPdf', () => {
     setOaHostLookup(async () => ['93.184.216.34']);
     const ctx = ctxWith(async () => new Response('gone', { status: 404 }));
     await expect(fetchOaPdf(ctx, 'https://repo.example/x.pdf')).rejects.toThrow(/answered HTTP 404/);
+  });
+
+  it('names which refusal it was, as a word code can branch on', async () => {
+    setOaHostLookup(async () => ['93.184.216.34']);
+    const refusal = (p: Promise<unknown>) => p.then(() => null, (e: OaFetchError) => e);
+    const gone = await refusal(fetchOaPdf(ctxWith(async () => new Response('', { status: 403 })), 'https://repo.example/x.pdf'));
+    expect(gone).toMatchObject({ status: 403, reason: 'http_status' });
+    const plain = await refusal(fetchOaPdf(ctxWith(async () => new Response(PDF)), 'http://repo.example/x.pdf'));
+    expect(plain?.reason).toBe('not_https');
+    const big = await refusal(fetchOaPdf(ctxWith(async () => new Response(PDF)), 'https://repo.example/x.pdf', { maxBytes: 10 }));
+    expect(big?.reason).toBe('too_large');
+  });
+
+  // Zenodo was measured answering 403 with no User-Agent and serving the PDF to zoteus/1.27.
+  it('says who is asking', async () => {
+    setOaHostLookup(async () => ['93.184.216.34']);
+    const ctx = ctxWith(async () => new Response(PDF, { status: 200 }));
+    await fetchOaPdf(ctx, 'https://zenodo.org/records/1/files/x.pdf');
+    expect(ctx.fetcher.fetch.mock.calls[0][1].headers).toMatchObject({ 'user-agent': DOWNLOAD_USER_AGENT });
+    expect(DOWNLOAD_USER_AGENT).toMatch(/^zoteus\/\d+\.\d+\.\d+\S* \(\+https:\/\/zoteus\.com\)$/);
+  });
+
+  // On a remote server `path` is the server's disk: advising it there is advice that cannot work.
+  it('words its remedy for a remote caller without `path`', async () => {
+    setOaHostLookup(async () => ['93.184.216.34']);
+    const ctx = { ...ctxWith(async () => new Response('gone', { status: 404 })), remoteCaller: true };
+    const err = await fetchOaPdf(ctx, 'https://repo.example/x.pdf').then(() => null, (e: Error) => e);
+    expect(err?.message).toMatch(/upload it in the chat, then attach it as `file`/);
+    expect(err?.message).not.toContain('`path`');
+    const local = await fetchOaPdf(ctxWith(async () => new Response('gone', { status: 404 })), 'https://repo.example/x.pdf').then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(local?.message).toMatch(/attach the file with `path`/);
   });
 });
