@@ -688,7 +688,7 @@ const semanticSearch: ToolDefinition = {
               {
                 type: 'text',
                 text:
-                  `The semantic-search index is being built right now — ${progressLine(s)}. ` +
+                  `The semantic-search index is being built right now: ${progressLine(s)}. ` +
                   'Poll zotero_index with action:"status" until state is "done", then retry this search.' +
                   embedderNotice(s),
               },
