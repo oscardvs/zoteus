@@ -2,7 +2,9 @@ import {
   OpenAlexClient,
   OpenAlexError,
   bestOaPdf,
+  openAccessAnswer,
   pipeableDoi,
+  type OaAnswer,
   type OaPdf,
   type RetractionFlag,
   type ScholarList,
@@ -11,7 +13,7 @@ import {
 import { CrossrefClient, CrossrefError, batchableDoi, type CrossrefUpdates, type UpdateNotice } from './crossref.js';
 import type { RateLimitedFetcher } from '../../api/http.js';
 
-export type { OaPdf, OaVersion, RetractionFlag, ScholarList, ScholarWork } from './openalex.js';
+export type { OaAnswer, OaPdf, OaVersion, RetractionFlag, ScholarList, ScholarWork } from './openalex.js';
 export type { CrossrefUpdates, UpdateNotice } from './crossref.js';
 
 /**
@@ -161,6 +163,15 @@ export class ScholarGraph {
    */
   async oaPdf(doi: string): Promise<OaPdf | null> {
     return bestOaPdf(await this.openalex.work(doi));
+  }
+
+  /**
+   * {@link oaPdf} with the rest of the answer kept: whether a work with no PDF link is closed
+   * or open with only a landing page. Same single request, same refusal to fall back to
+   * Crossref, so an OpenAlexError still reaches the caller with its status.
+   */
+  async openAccess(doi: string): Promise<OaAnswer> {
+    return openAccessAnswer(await this.openalex.work(doi));
   }
 
   /**

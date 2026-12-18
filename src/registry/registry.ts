@@ -188,6 +188,13 @@ export interface ToolDefinition<R extends AnyToolHandlerResult = ToolHandlerResu
   outputSchema?: ZodTypeAny;
   annotations?: ToolAnnotations;
   deferLoading?: boolean;
+  /**
+   * Client-specific metadata advertised on the tool descriptor in tools/list, passed to the
+   * SDK untouched. ChatGPT reads `openai/fileParams` here: the arguments it names receive a
+   * file the user uploaded in the chat, as `{download_url, file_id, ...}`, which is the only
+   * way such a file can reach a server that cannot see the user's disk.
+   */
+  _meta?: Record<string, unknown>;
   handler: (args: any, ctx: ToolContext) => Promise<R>;
 }
 
@@ -613,6 +620,8 @@ export function registerAllTools(
         inputSchema: closedArgumentSchema(def.inputSchema),
         outputSchema: def.outputSchema,
         annotations: { title: def.title, openWorldHint: true, ...def.annotations },
+        // Only when a tool declares one, so every other descriptor stays byte-for-byte as it was.
+        ...(def._meta ? { _meta: def._meta } : {}),
       },
       async (args: unknown, extra?: ToolCallExtra) => {
         // Resolved inside the handler, not at registration: with a deferred context this

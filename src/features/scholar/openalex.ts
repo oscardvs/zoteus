@@ -258,6 +258,53 @@ export function bestOaPdf(work: any): OaPdf | null {
   return null;
 }
 
+/**
+ * OpenAlex's whole open-access answer for one work: the PDF to fetch when there is one, and,
+ * when there is not, whether that is because the work is closed or because it is open with
+ * no PDF link.
+ *
+ * Those two used to be one `null`, and the caller turned both into "no open-access copy ...
+ * no way past a paywall". For a work OpenAlex marks `is_oa: true` that sentence is false: a
+ * free copy exists and OpenAlex names where to read it, it just names a landing page rather
+ * than a file (7 of 40 works in one sample of failed attaches). `landing` is that page.
+ */
+export interface OaAnswer {
+  /** The PDF to fetch, as {@link bestOaPdf} picks it; null when there is none to have. */
+  pdf: OaPdf | null;
+  /** True when OpenAlex says a free copy exists (`open_access.is_oa`), PDF link or not. */
+  isOa: boolean;
+  /**
+   * Where the free copy can be read, for an open work with no PDF link: OpenAlex's own
+   * `oa_url` when it has one, else the landing page of its best open location. `url` is that
+   * page, and the rest is the location's provenance. Absent when OpenAlex names no page.
+   */
+  landing?: OaPdf;
+}
+
+export function openAccessAnswer(work: any): OaAnswer {
+  const pdf = bestOaPdf(work);
+  if (pdf) return { pdf, isOa: true };
+  if (work?.open_access?.is_oa !== true) return { pdf: null, isOa: false };
+
+  const locations: any[] = Array.isArray(work.locations) ? work.locations : [];
+  const best = work.best_oa_location ?? undefined;
+  const primary = work.primary_location ?? undefined;
+  // Open locations, OpenAlex's own pick first. A closed location's landing page is the
+  // paywall, which is the one page this answer must never point at.
+  const open = [best, primary?.is_oa === true ? primary : undefined, ...locations.filter((l) => l?.is_oa === true)]
+    .filter((l) => l && typeof l === 'object');
+  const oaUrl = httpUrl(work.open_access?.oa_url);
+  if (oaUrl) {
+    const loc = open.find((l) => httpUrl(l.landing_page_url) === oaUrl) ?? best;
+    return { pdf: null, isOa: true, landing: fromLocation(loc, oaUrl) };
+  }
+  for (const loc of open) {
+    const page = httpUrl(loc.landing_page_url);
+    if (page) return { pdf: null, isOa: true, landing: fromLocation(loc, page) };
+  }
+  return { pdf: null, isOa: true };
+}
+
 function stripDoi(doi: string): string {
   return doi.replace(/^https?:\/\/(dx\.)?doi\.org\//i, '').trim();
 }

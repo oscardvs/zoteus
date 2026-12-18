@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 import { request } from 'node:https';
 import type { RequestOptions } from 'node:https';
 import { RateLimitedFetcher } from '../../src/api/http.js';
-import { OaFetchError, fetchOaPdf, setOaHostLookup } from '../../src/features/oa/fetch.js';
+import { DOWNLOAD_USER_AGENT, OaFetchError, fetchOaPdf, setOaHostLookup } from '../../src/features/oa/fetch.js';
 import { pinnedHttpsFetch } from '../../src/features/oa/pinned-fetch.js';
 
 vi.mock('node:https', () => ({ request: vi.fn() }));
@@ -74,7 +74,8 @@ describe('OA connections pin validated addresses', () => {
     expect(calls[0]).toMatchObject({
       hostname: '93.184.216.34', port: '8443', servername: 'repo.example',
       path: '/paper.pdf?download=1', rejectUnauthorized: true, agent: false,
-      headers: { host: 'repo.example:8443', 'accept-encoding': 'identity' },
+      // node's https.request adds no User-Agent of its own, so this one is the only one sent.
+      headers: { host: 'repo.example:8443', 'accept-encoding': 'identity', 'user-agent': DOWNLOAD_USER_AGENT },
     });
     const verify = calls[0]!.checkServerIdentity!;
     expect(verify('93.184.216.34', { subjectaltname: 'DNS:repo.example' } as any)).toBeUndefined();
