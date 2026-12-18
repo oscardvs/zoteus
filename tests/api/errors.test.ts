@@ -31,6 +31,19 @@ describe('actionableMessage', () => {
     expect(actionableMessage(413, 'Too many items', hdr({}))).toMatch(/too (large|many)/i);
     expect(actionableMessage(400, 'invalid itemType', hdr({}))).toMatch(/invalid itemType/);
   });
+
+  // The upload authorization step answers 413 when the file would exceed the owner's quota.
+  // Batch-size advice there sent callers retrying a one-file request that can never fit.
+  it('reads a 413 on a file upload as full storage, not as a batch that is too big', () => {
+    const personal = actionableMessage(413, '', hdr({}), WRITE('https://api.zotero.org/users/1/items/ABCD2345/file', true));
+    expect(personal).toMatch(/Zotero file storage is full/);
+    expect(personal).toContain('https://www.zotero.org/settings/storage');
+    expect(personal).not.toMatch(/batch size/i);
+    const group = actionableMessage(413, '', hdr({}), WRITE('https://api.zotero.org/groups/9/items/ABCD2345/file', true));
+    expect(group).toMatch(/group library uses its owner's storage/);
+    // An items write that is too big keeps its own advice.
+    expect(actionableMessage(413, '', hdr({}), WRITE('https://api.zotero.org/users/1/items', true))).toMatch(/batch size/);
+  });
 });
 
 // A 403 covers several unrelated refusals whose remedies contradict each other. Which one

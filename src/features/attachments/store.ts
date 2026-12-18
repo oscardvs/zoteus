@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { ToolContext } from '../../registry/registry.js';
 import type { LibraryRef } from '../../api/web-client.js';
 import { guessContentType, uploadAttachmentBytes } from '../../api/attachments.js';
-import { OaFetchError, fetchPublicHttps, type EgressWording } from '../oa/fetch.js';
+import { DOWNLOAD_USER_AGENT, OaFetchError, fetchPublicHttps, type EgressFailure, type EgressWording } from '../oa/fetch.js';
 
 /**
  * Shared plumbing for storing a file as a child attachment: resolve the bytes (from a
@@ -80,12 +80,14 @@ export function resolveContentType(
  * `status` is the HTTP status when there was one. It is 0 when no HTTP answer was involved
  * at all: the URL was refused before any request went out, or the download was cut short by
  * a limit. `message` then carries the sentence that says which, and is the thing to show.
+ * `reason` is the same fact as a fixed word, when the bounded transport supplied one.
  */
 export class AttachmentDownloadError extends Error {
   constructor(
     readonly status: number,
     readonly url: string,
     detail?: string,
+    readonly reason?: EgressFailure,
   ) {
     super(detail ?? `Download failed (${status}) for ${url}`);
     this.name = 'AttachmentDownloadError';
@@ -143,23 +145,33 @@ const HOSTED_URL_WORDING: EgressWording = {
 export async function downloadAttachment(
   ctx: Pick<ToolContext, 'fetcher' | 'remoteCaller'>,
   url: string,
+  opts: { wording?: EgressWording } = {},
 ): Promise<{ bytes: Uint8Array; contentType?: string; filename: string }> {
   if (ctx.remoteCaller) {
     let fetched: Awaited<ReturnType<typeof fetchPublicHttps>>;
     try {
-      fetched = await fetchPublicHttps(ctx, url, { deadlineMs: ATTACHMENT_DEADLINE_MS, wording: HOSTED_URL_WORDING });
+      fetched = await fetchPublicHttps(ctx, url, {
+        deadlineMs: ATTACHMENT_DEADLINE_MS,
+        wording: opts.wording ?? HOSTED_URL_WORDING,
+      });
     } catch (e) {
       // One error type for every way the bytes did not arrive, so the three tools that
       // catch AttachmentDownloadError show the sentence instead of failing the whole call.
-      if (e instanceof OaFetchError) throw new AttachmentDownloadError(e.status ?? 0, url, e.message);
+      if (e instanceof OaFetchError) throw new AttachmentDownloadError(e.status ?? 0, url, e.message, e.reason);
       throw e;
     }
     return { bytes: fetched.bytes, contentType: fetched.servedType, filename: filenameFromUrl(url) };
   }
-  const res = await ctx.fetcher.fetch(url, { method: 'GET' }, { maxRetries: 2, deadlineMs: ATTACHMENT_DEADLINE_MS });
+  // The same User-Agent the bounded transport sends: some repositories refuse a request
+  // that names no client at all, and a local install is no less a client than a hosted one.
+  const res = await ctx.fetcher.fetch(
+    url,
+    { method: 'GET', headers: { 'user-agent': DOWNLOAD_USER_AGENT } },
+    { maxRetries: 2, deadlineMs: ATTACHMENT_DEADLINE_MS },
+  );
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
-    throw new AttachmentDownloadError(res.status, url);
+    throw new AttachmentDownloadError(res.status, url, undefined, 'http_status');
   }
   const served = res.headers.get('content-type')?.split(';')[0]?.trim();
   return {
@@ -282,6 +294,7 @@ export async function storeCloudAttachment(
   ctx: Pick<ToolContext, 'web'>,
   lib: LibraryRef,
   file: { parent?: string; bytes: Uint8Array; filename: string; contentType: string; title?: string; url?: string },
+  hooks: { onCreated?: (key: string) => void } = {},
 ): Promise<{ key: string; exists: boolean }> {
   const result = await uploadAttachmentBytes(ctx.web, lib, {
     bytes: file.bytes,
@@ -290,6 +303,7 @@ export async function storeCloudAttachment(
     parentItem: file.parent,
     title: file.title ?? file.filename,
     url: file.url,
+    onCreated: hooks.onCreated,
   });
   return { key: result.key, exists: result.exists };
 }

@@ -3,7 +3,8 @@ import { provenance } from './common-output.js';
 import type { ToolContext, ToolDefinition, ToolHandlerResult } from '../registry/registry.js';
 import { libraryArgs } from './common-args.js';
 import { defaultLibrarySplit } from './index-tool.js';
-import { okLibraryContent } from '../registry/registry.js';
+import { okLibraryContent, withFailureKind } from '../registry/registry.js';
+import searchItems from './search-items.js';
 import { canonicalLibraryToken, describeJobElsewhere, describeLibraryToken, type SearchHit } from '../features/search/backend.js';
 import {
   embedderNotice,
@@ -282,11 +283,67 @@ function buildHint(library: string): string {
   return `Build it with ${buildCall(library)}.`;
 }
 
+/**
+ * An index that is empty here cannot rank anything by meaning, but the library can still be
+ * searched by its words. Every empty-index answer used to end the call with `hits: []` and
+ * an error, which in a chat client is a dead end: the model has nothing to show, and the
+ * next step (a build of the whole library) takes minutes. So the same query also runs as a
+ * keyword search through zotero_search_items, and the answer is those items, labelled
+ * `fallback:"keyword"`, with the reason and the build call still in the text. When the
+ * keyword search fails too, the original refusal is returned unchanged.
+ */
+async function keywordInstead(
+  args: { q: string; limit?: number; library_type?: unknown; library_id?: unknown },
+  ctx: ToolContext,
+  refusal: ToolHandlerResult,
+  kind: string,
+): Promise<ToolHandlerResult> {
+  const tagged = withFailureKind(refusal, kind);
+  let keyword: ToolHandlerResult;
+  try {
+    keyword = (await searchItems.handler(
+      {
+        q: args.q,
+        limit: args.limit ?? 10,
+        top: true,
+        ...(args.library_type !== undefined ? { library_type: args.library_type } : {}),
+        ...(args.library_id !== undefined ? { library_id: args.library_id } : {}),
+      },
+      ctx,
+    )) as ToolHandlerResult;
+  } catch {
+    return tagged;
+  }
+  if (keyword.isError) return tagged;
+  const items = (keyword.structuredContent?.items as Array<Record<string, unknown>> | undefined) ?? [];
+  const hits = items
+    .filter((it) => typeof it.key === 'string')
+    .map((it, i) => ({
+      itemKey: it.key as string,
+      title: typeof it.title === 'string' && it.title ? it.title : '(untitled)',
+      snippet:
+        [it.creatorSummary, it.date].filter((v) => typeof v === 'string' && v).join(', ') ||
+        'Matched by keyword (title, creator or year).',
+      // Reciprocal rank: keyword search returns an order, not a score.
+      score: 1 / (i + 1),
+    }));
+  const why = refusal.content[0]?.text ?? '';
+  const meanwhile = hits.length
+    ? `Meanwhile, ${hits.length === 1 ? 'this item matches' : `these ${hits.length} items match`} the words of the query ` +
+      '(a keyword search through zotero_search_items, not a search by meaning).'
+    : 'A keyword search for the same words found nothing either. That does not mean the library has nothing on ' +
+      'the topic: try a few shorter keywords with zotero_search_items, or search by meaning once the index is built.';
+  return okLibraryContent(
+    { ...(refusal.structuredContent ?? {}), hits, fallback: 'keyword', fallbackReason: kind },
+    `${why} ${meanwhile}`,
+  );
+}
+
 const semanticSearch: ToolDefinition = {
   name: 'zotero_semantic_search',
   title: 'Semantic / hybrid library search',
   description:
-    'Search the library by meaning, not just keywords. Combines BM25 keyword scoring with vector similarity (when an embedding provider is configured) via reciprocal-rank fusion, and returns the best-matching items with a snippet and score. By default it searches item metadata and abstracts; if the index was built with `fulltext` on (zotero_index fulltext:true, or ZOTEUS_INDEX_FULLTEXT=true) it also searches the body text of attachments, and a hit whose snippet came from a PDF body is marked source:"fulltext". It ALSO searches the words the reader wrote, child notes and PDF annotations (highlight text and comments), unless that was turned off (ZOTEUS_INDEX_OWN_WORDS=false); a hit from one is marked source:"note" or source:"annotation" and is attributed to the item it hangs off, so an item with forty annotations is one result rather than forty. `mode`: "auto" (hybrid, default), "keyword" (BM25 only), or "semantic" (vector only). "semantic" needs both vectors in the index and a running embedder to turn the query into one: when either is missing (embeddings switched off, or e.g. the on-device model runtime is not installed) it returns an error naming the cause instead of an empty result set, and "auto" keeps working as keyword search while saying so. The index must be built once before first use, with zotero_index action:"build": this tool only reads, so on an empty index it starts nothing and returns an error naming that call (or, while a build is running, its progress). ONE INDEX FILE HOLDS ONE LIBRARY, and a plain call answers from the default library\'s index: which library that is comes back as `library` on the result and is named in the summary (both absent only on an index built before that stamp existed, where the library is genuinely unknown). `library_type`/`library_id` name ONE library: when that library has an index of its own in this data directory, the search answers from THAT index; when it does not, you get an error naming which library the index that IS here holds, rather than a silent answer from rows belonging to a different library; zotero_index action:"build" with the same library arguments gives it one. Omitting them searches the default library\'s index, whatever it holds. To search SEVERAL libraries at once, build each one\'s index (zotero_index action:"build" library_type:"group" library_id:<id>), then pass `libraries`: `libraries:"all"` searches every library that has an index here, `libraries:["user","group:4523"]` searches the ones you name, and zotero_index action:"libraries" lists what exists. A combined answer is MERGED BY RANK and never by score, because each index scores against its own library\'s statistics and may hold vectors from a different embedding model: `score` is therefore only comparable between hits from the SAME library, every hit carries `library` and `libraryRank` (its position in that library\'s own answer), and a mix of embedding models is reported as `embedderMismatch` rather than fused away. A library named in `libraries` that has no index is reported with the command that would build it; nothing there starts a build. For exact field/tag/itemType filtering use zotero_search_items instead; use this for conceptual/"papers about X" queries. To read the actual passages of a found item (with page locators) use zotero_get_fulltext.',
+    'Search the library by meaning, not just keywords. Combines BM25 keyword scoring with vector similarity (when an embedding provider is configured) via reciprocal-rank fusion, and returns the best-matching items with a snippet and score. By default it searches item metadata and abstracts; if the index was built with `fulltext` on (zotero_index fulltext:true, or ZOTEUS_INDEX_FULLTEXT=true) it also searches the body text of attachments, and a hit whose snippet came from a PDF body is marked source:"fulltext". It ALSO searches the words the reader wrote, child notes and PDF annotations (highlight text and comments), unless that was turned off (ZOTEUS_INDEX_OWN_WORDS=false); a hit from one is marked source:"note" or source:"annotation" and is attributed to the item it hangs off, so an item with forty annotations is one result rather than forty. `mode`: "auto" (hybrid, default), "keyword" (BM25 only), or "semantic" (vector only). "semantic" needs both vectors in the index and a running embedder to turn the query into one: when either is missing (embeddings switched off, or e.g. the on-device model runtime is not installed) it returns an error naming the cause instead of an empty result set, and "auto" keeps working as keyword search while saying so. The index must be built once before first use, with zotero_index action:"build": this tool only reads, so on an empty index it starts nothing. It answers instead with a keyword search of the same words (zotero_search_items), marked fallback:"keyword", and names the build call (or, while a build is running, its progress); those hits are matched by words, not by meaning. ONE INDEX FILE HOLDS ONE LIBRARY, and a plain call answers from the default library\'s index: which library that is comes back as `library` on the result and is named in the summary (both absent only on an index built before that stamp existed, where the library is genuinely unknown). `library_type`/`library_id` name ONE library: when that library has an index of its own in this data directory, the search answers from THAT index; when it does not, you get an error naming which library the index that IS here holds, rather than a silent answer from rows belonging to a different library; zotero_index action:"build" with the same library arguments gives it one. Omitting them searches the default library\'s index, whatever it holds. To search SEVERAL libraries at once, build each one\'s index (zotero_index action:"build" library_type:"group" library_id:<id>), then pass `libraries`: `libraries:"all"` searches every library that has an index here, `libraries:["user","group:4523"]` searches the ones you name, and zotero_index action:"libraries" lists what exists. A combined answer is MERGED BY RANK and never by score, because each index scores against its own library\'s statistics and may hold vectors from a different embedding model: `score` is therefore only comparable between hits from the SAME library, every hit carries `library` and `libraryRank` (its position in that library\'s own answer), and a mix of embedding models is reported as `embedderMismatch` rather than fused away. A library named in `libraries` that has no index is reported with the command that would build it; nothing there starts a build. For exact field/tag/itemType filtering use zotero_search_items instead; use this for conceptual/"papers about X" queries. To read the actual passages of a found item (with page locators) use zotero_get_fulltext.',
   inputSchema: {
     q: z.string().min(1).describe('Natural-language query.'),
     ...libraryArgs,
@@ -604,48 +661,63 @@ const semanticSearch: ToolDefinition = {
       const elsewhere = index.jobElsewhere?.();
       if (elsewhere) {
         const s = index.buildStatus();
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `The semantic-search index${about} is still empty here. ${describeJobElsewhere(elsewhere)}`,
-            },
-          ],
-          structuredContent: { hits: [], ...s, autoBuild: false },
-          isError: true,
-        };
+        return keywordInstead(
+          args,
+          ctx,
+          {
+            content: [
+              {
+                type: 'text',
+                text: `The semantic-search index${about} is still empty here. ${describeJobElsewhere(elsewhere)}`,
+              },
+            ],
+            structuredContent: { hits: [], ...s, autoBuild: false },
+            isError: true,
+          },
+          'index_building_elsewhere',
+        );
       }
       // A build is already on its way (started here or via zotero_index): report progress.
       if (index.isBuilding) {
         const s = index.buildStatus();
-        return {
-          content: [
-            {
-              type: 'text',
-              text:
-                `The semantic-search index is being built right now — ${progressLine(s)}. ` +
-                'Poll zotero_index with action:"status" until state is "done", then retry this search.' +
-                embedderNotice(s),
-            },
-          ],
-          structuredContent: { hits: [], ...s, autoBuild: true },
-          isError: true,
-        };
+        return keywordInstead(
+          args,
+          ctx,
+          {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `The semantic-search index is being built right now: ${progressLine(s)}. ` +
+                  'Poll zotero_index with action:"status" until state is "done", then retry this search.' +
+                  embedderNotice(s),
+              },
+            ],
+            structuredContent: { hits: [], ...s, autoBuild: true },
+            isError: true,
+          },
+          'index_building',
+        );
       }
       if (index.isPaused) {
         const s = index.buildStatus();
-        return {
-          content: [
-            {
-              type: 'text',
-              text:
-                'The semantic-search index is empty and index work is paused. Call zotero_index with ' +
-                'action:"resume", then explicitly start a build; this search will not resume it automatically.',
-            },
-          ],
-          structuredContent: { hits: [], ...s, autoBuild: false },
-          isError: true,
-        };
+        return keywordInstead(
+          args,
+          ctx,
+          {
+            content: [
+              {
+                type: 'text',
+                text:
+                  'The semantic-search index is empty and index work is paused. Call zotero_index with ' +
+                  'action:"resume", then explicitly start a build; this search will not resume it automatically.',
+              },
+            ],
+            structuredContent: { hits: [], ...s, autoBuild: false },
+            isError: true,
+          },
+          'index_paused',
+        );
       }
       // Nothing here starts a build, on purpose. This tool is declared read-only, so clients
       // run it without asking and ZOTEUS_READ_ONLY keeps it, and a first-use build is a crawl
@@ -654,19 +726,24 @@ const semanticSearch: ToolDefinition = {
       // caller is handed the exact call, for the library they named.
       const s = index.buildStatus();
       const call = requested ? buildCall(canonicalLibraryToken(requested)) : 'zotero_index action:"build"';
-      return {
-        content: [
-          {
-            type: 'text',
-            text:
-              `The search index${about} is empty. Run ${call} first, poll zotero_index action:"status" ` +
-              'until state is "done", then retry this search.' +
-              embedderNotice(s),
-          },
-        ],
-        structuredContent: { hits: [], ...s, autoBuild: false },
-        isError: true,
-      };
+      return keywordInstead(
+        args,
+        ctx,
+        {
+          content: [
+            {
+              type: 'text',
+              text:
+                `The search index${about} is empty. Run ${call} first, poll zotero_index action:"status" ` +
+                'until state is "done", then retry this search.' +
+                embedderNotice(s),
+            },
+          ],
+          structuredContent: { hits: [], ...s, autoBuild: false },
+          isError: true,
+        },
+        'index_empty',
+      );
     }
     const status = index.buildStatus();
     // One index file holds one library. When the caller names a library this index does not

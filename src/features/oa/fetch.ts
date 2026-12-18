@@ -1,6 +1,7 @@
 import net from 'node:net';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isPrivateOrReservedIp } from '../../lib/cimd.js';
+import { VERSION } from '../../lib/version.js';
 import type { ToolContext } from '../../registry/registry.js';
 import { PinnedConnectionError, pinnedHttpsFetch } from './pinned-fetch.js';
 
@@ -52,15 +53,48 @@ const OA_DEADLINE_MS = 120_000;
 const OA_IDLE_MS = 30_000;
 
 /**
+ * Who is asking, sent on every download this module and the `url` path make.
+ *
+ * Without it the request carried no User-Agent at all (the pinned transport is node's bare
+ * `https.request`, which adds none), and some repositories refuse exactly that: Zenodo was
+ * measured answering 403 to a request with no User-Agent and serving the same PDF to one
+ * that said `zoteus/1.27`. Naming the product and where to read about it is also what a
+ * repository operator needs to decide whether to allow the traffic.
+ */
+export const DOWNLOAD_USER_AGENT = `zoteus/${VERSION} (+https://zoteus.com)`;
+
+/**
+ * Which limit or answer stopped a download, as a fixed word. The sentence says the same
+ * thing to a reader; this says it to code, so a caller can tell "the host refused" (an
+ * answer, worth handing the link to the user) from "the host never answered" (worth a
+ * retry) without parsing prose.
+ */
+export type EgressFailure =
+  | 'not_url'
+  | 'not_https'
+  | 'credentials'
+  | 'private_address'
+  | 'unresolvable'
+  | 'unreachable'
+  | 'no_location'
+  | 'http_status'
+  | 'too_many_redirects'
+  | 'timeout'
+  | 'stalled'
+  | 'too_large';
+
+/**
  * A refusal with a sentence already written for the caller to pass straight through.
  *
  * `status` is set only when the refusal is an HTTP answer (a 404, a 500), for callers that
- * report statuses separately from every other reason a download did not happen.
+ * report statuses separately from every other reason a download did not happen. `reason`
+ * names which refusal it was (see {@link EgressFailure}).
  */
 export class OaFetchError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly reason?: EgressFailure,
   ) {
     super(message);
     this.name = 'OaFetchError';
@@ -92,36 +126,57 @@ export interface EgressWording {
   wentQuiet(url: string, seconds: number): string;
 }
 
-/** The sentences for a link an open-access lookup named. */
-export const OA_WORDING: EgressWording = {
-  notUrl: (raw) =>
-    `The open-access link is not a usable URL (${raw}), so nothing was downloaded; open it yourself and attach the file with \`path\`.`,
-  notHttps: (raw, scheme) =>
-    `The open-access copy is served over ${scheme} rather than https (${raw}), and Zoteus only fetches over https, so nothing was downloaded; open the link yourself and attach the file with \`path\`.`,
-  credentials: () => 'Open-access links with URL credentials are not fetched.',
-  privateAddress: (_raw, host) =>
-    `The open-access link points at a non-public address (${host}), so nothing was downloaded; that is not a repository, and the item's link needs checking.`,
-  unresolvable: (_raw, host) =>
-    `The host of the open-access link (${host}) could not be resolved, so nothing was downloaded; retry shortly, or open the link yourself and attach the file with \`path\`.`,
-  resolvesPrivate: (_raw, host) =>
-    `The host of the open-access link (${host}) resolves to a non-public address, so nothing was downloaded; that is not a repository, and the item's link needs checking.`,
-  unreachable: (url, host, code, tried) =>
-    `The host of the open-access link (${host}) could not be connected to (${code}, ${tried} tried), so nothing was downloaded; retry shortly, or open ${url} yourself and attach the file with \`path\`.`,
-  noLocation: (url, status) =>
-    `${url} answered ${status} with no destination, so nothing was downloaded; open the link yourself and attach the file with \`path\`.`,
-  httpStatus: (url, status) =>
-    `The open-access copy at ${url} answered HTTP ${status}, so nothing was attached; the link may have moved, so open it yourself and attach the file with \`path\`.`,
-  tooManyRedirects: (url, max) =>
-    `The open-access link redirected more than ${max} times without arriving at a file, so nothing was downloaded; open ${url} yourself and attach the file with \`path\`.`,
-  outOfTime: (url, seconds) =>
-    `Downloading the open-access copy of ${url} took longer than the ${seconds} s Zoteus allows for one automatic download, so nothing was attached; download it yourself and attach it with \`path\`.`,
-  tooLarge: (url, megabytes) =>
-    `The open-access copy at ${url} is larger than the ${megabytes} MB Zoteus downloads automatically, so nothing was attached; download it yourself and attach it with \`path\`.`,
-  tooSlow: (url, seconds) =>
-    `The open-access copy at ${url} was still arriving after the ${seconds} s Zoteus allows for one automatic download, so nothing was attached; download it yourself and attach it with \`path\`.`,
-  wentQuiet: (url, seconds) =>
-    `The open-access copy at ${url} stopped arriving: ${seconds} s passed with no further bytes, so nothing was attached; retry shortly, or download it yourself and attach it with \`path\`.`,
-};
+/**
+ * The sentences for a link an open-access lookup named, built around the one clause that
+ * differs by deployment: how the caller gets the file in by hand once Zoteus could not.
+ * `open(what)` is that clause after "open <what> yourself"; `download` after "download it".
+ */
+function oaWording(open: (what: string) => string, download: string): EgressWording {
+  return {
+    notUrl: (raw) => `The open-access link is not a usable URL (${raw}), so nothing was downloaded; ${open('it')}.`,
+    notHttps: (raw, scheme) =>
+      `The open-access copy is served over ${scheme} rather than https (${raw}), and Zoteus only fetches over https, so nothing was downloaded; ${open('the link')}.`,
+    credentials: () => 'Open-access links with URL credentials are not fetched.',
+    privateAddress: (_raw, host) =>
+      `The open-access link points at a non-public address (${host}), so nothing was downloaded; that is not a repository, and the item's link needs checking.`,
+    unresolvable: (_raw, host) =>
+      `The host of the open-access link (${host}) could not be resolved, so nothing was downloaded; retry shortly, or ${open('the link')}.`,
+    resolvesPrivate: (_raw, host) =>
+      `The host of the open-access link (${host}) resolves to a non-public address, so nothing was downloaded; that is not a repository, and the item's link needs checking.`,
+    unreachable: (url, host, code, tried) =>
+      `The host of the open-access link (${host}) could not be connected to (${code}, ${tried} tried), so nothing was downloaded; retry shortly, or ${open(url)}.`,
+    noLocation: (url, status) =>
+      `${url} answered ${status} with no destination, so nothing was downloaded; ${open('the link')}.`,
+    httpStatus: (url, status) =>
+      `The open-access copy at ${url} answered HTTP ${status}, so nothing was attached; the link may have moved, so ${open('it')}.`,
+    tooManyRedirects: (url, max) =>
+      `The open-access link redirected more than ${max} times without arriving at a file, so nothing was downloaded; ${open(url)}.`,
+    outOfTime: (url, seconds) =>
+      `Downloading the open-access copy of ${url} took longer than the ${seconds} s Zoteus allows for one automatic download, so nothing was attached; ${download}.`,
+    tooLarge: (url, megabytes) =>
+      `The open-access copy at ${url} is larger than the ${megabytes} MB Zoteus downloads automatically, so nothing was attached; ${download}.`,
+    tooSlow: (url, seconds) =>
+      `The open-access copy at ${url} was still arriving after the ${seconds} s Zoteus allows for one automatic download, so nothing was attached; ${download}.`,
+    wentQuiet: (url, seconds) =>
+      `The open-access copy at ${url} stopped arriving: ${seconds} s passed with no further bytes, so nothing was attached; retry shortly, or ${download}.`,
+  };
+}
+
+/** The open-access sentences for a caller on the machine running Zoteus, where `path` works. */
+export const OA_WORDING: EgressWording = oaWording(
+  (what) => `open ${what} yourself and attach the file with \`path\``,
+  'download it yourself and attach it with `path`',
+);
+
+/**
+ * The same sentences for a remote caller (a hosted deployment, a chat client), where `path`
+ * is the server's disk and can never reach the user's file. The way in there is the user
+ * fetching the PDF in their own browser and handing it over as an upload (`file`).
+ */
+export const OA_WORDING_REMOTE: EgressWording = oaWording(
+  (what) => `the user can open ${what} in a browser, download the PDF and upload it in the chat, then attach it as \`file\``,
+  'the user can download it in a browser and upload it in the chat, then attach it as `file`',
+);
 
 export type HostLookup = (hostname: string) => Promise<string[]>;
 
@@ -151,25 +206,25 @@ export async function assertPublicHttps(raw: string, wording: EgressWording = OA
   try {
     u = new URL(raw);
   } catch {
-    throw new OaFetchError(wording.notUrl(raw));
+    throw new OaFetchError(wording.notUrl(raw), undefined, 'not_url');
   }
   if (u.protocol !== 'https:') {
-    throw new OaFetchError(wording.notHttps(raw, u.protocol.replace(/:$/, '')));
+    throw new OaFetchError(wording.notHttps(raw, u.protocol.replace(/:$/, '')), undefined, 'not_https');
   }
-  if (u.username || u.password) throw new OaFetchError(wording.credentials(raw));
+  if (u.username || u.password) throw new OaFetchError(wording.credentials(raw), undefined, 'credentials');
   const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (net.isIP(host)) {
-    if (isPrivateOrReservedIp(host)) throw new OaFetchError(wording.privateAddress(raw, host));
+    if (isPrivateOrReservedIp(host)) throw new OaFetchError(wording.privateAddress(raw, host), undefined, 'private_address');
     return [host];
   }
   let addrs: string[];
   try {
     addrs = await hostLookup(host);
   } catch {
-    throw new OaFetchError(wording.unresolvable(raw, host));
+    throw new OaFetchError(wording.unresolvable(raw, host), undefined, 'unresolvable');
   }
   if (addrs.length === 0 || addrs.some((address) => !net.isIP(address) || isPrivateOrReservedIp(address))) {
-    throw new OaFetchError(wording.resolvesPrivate(raw, host));
+    throw new OaFetchError(wording.resolvesPrivate(raw, host), undefined, 'private_address');
   }
   return addrs;
 }
@@ -216,9 +271,9 @@ export async function readCapped(
   wording: EgressWording = OA_WORDING,
 ): Promise<Uint8Array> {
   const { deadlineAt, totalMs, idleMs } = budget;
-  const tooLarge = () => new OaFetchError(wording.tooLarge(url, Math.round(maxBytes / (1024 * 1024))));
-  const tooSlow = () => new OaFetchError(wording.tooSlow(url, seconds(totalMs)));
-  const wentQuiet = () => new OaFetchError(wording.wentQuiet(url, seconds(idleMs)));
+  const tooLarge = () => new OaFetchError(wording.tooLarge(url, Math.round(maxBytes / (1024 * 1024))), undefined, 'too_large');
+  const tooSlow = () => new OaFetchError(wording.tooSlow(url, seconds(totalMs)), undefined, 'timeout');
+  const wentQuiet = () => new OaFetchError(wording.wentQuiet(url, seconds(idleMs)), undefined, 'stalled');
   const declared = Number(res.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) {
     await res.body?.cancel().catch(() => {});
@@ -302,7 +357,7 @@ export async function fetchPublicHttps(
   // full budget would make the real ceiling six times what is promised here, and would leave
   // the body read outside any budget at all.
   const deadlineAt = Date.now() + totalMs;
-  const outOfTime = () => new OaFetchError(wording.outOfTime(url, seconds(totalMs)));
+  const outOfTime = () => new OaFetchError(wording.outOfTime(url, seconds(totalMs)), undefined, 'timeout');
   let current = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const addresses = await within(assertPublicHttps(current, wording), deadlineAt - Date.now(), outOfTime);
@@ -312,7 +367,7 @@ export async function fetchPublicHttps(
     try {
       res = await ctx.fetcher.fetch(
         current,
-        { method: 'GET', redirect: 'manual', headers: { accept: 'application/pdf,*/*' } },
+        { method: 'GET', redirect: 'manual', headers: { accept: 'application/pdf,*/*', 'user-agent': DOWNLOAD_USER_AGENT } },
         { maxRetries: 2, deadlineMs: remaining, fetchImpl: pinnedHttpsFetch(addresses) },
       );
     } catch (e) {
@@ -321,20 +376,20 @@ export async function fetchPublicHttps(
       // with the host and the code kept so the reader knows what to look at.
       if (e instanceof PinnedConnectionError) {
         const tried = e.tried === 1 ? 'its one address was' : `all ${e.tried} of its addresses were`;
-        throw new OaFetchError(wording.unreachable(current, e.host, e.code, tried));
+        throw new OaFetchError(wording.unreachable(current, e.host, e.code, tried), undefined, 'unreachable');
       }
       throw e;
     }
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get('location');
       await res.body?.cancel().catch(() => {});
-      if (!location) throw new OaFetchError(wording.noLocation(current, res.status), res.status);
+      if (!location) throw new OaFetchError(wording.noLocation(current, res.status), res.status, 'no_location');
       current = new URL(location, current).toString();
       continue;
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
-      throw new OaFetchError(wording.httpStatus(current, res.status), res.status);
+      throw new OaFetchError(wording.httpStatus(current, res.status), res.status, 'http_status');
     }
     return {
       bytes: await readCapped(res, current, maxBytes, { deadlineAt, totalMs, idleMs }, wording),
@@ -342,17 +397,18 @@ export async function fetchPublicHttps(
       url: current,
     };
   }
-  throw new OaFetchError(wording.tooManyRedirects(url, MAX_REDIRECTS));
+  throw new OaFetchError(wording.tooManyRedirects(url, MAX_REDIRECTS), undefined, 'too_many_redirects');
 }
 
 /**
  * Fetch the bytes at an open-access PDF URL, or throw an `OaFetchError` whose message is
- * already the sentence to show: {@link fetchPublicHttps} in the open-access voice.
+ * already the sentence to show: {@link fetchPublicHttps} in the open-access voice, with the
+ * remedy a remote caller can actually take when `remoteCaller` is set.
  */
 export function fetchOaPdf(
-  ctx: Pick<ToolContext, 'fetcher'>,
+  ctx: Pick<ToolContext, 'fetcher'> & { remoteCaller?: boolean },
   url: string,
   opts: Omit<EgressOptions, 'wording'> = {},
 ): Promise<OaFetchResult> {
-  return fetchPublicHttps(ctx, url, { ...opts, wording: OA_WORDING });
+  return fetchPublicHttps(ctx, url, { ...opts, wording: ctx.remoteCaller ? OA_WORDING_REMOTE : OA_WORDING });
 }

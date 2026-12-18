@@ -134,6 +134,28 @@ export function parsePageRange(range: string): { from: number; to: number } | un
   return from > 0 && to >= from ? { from, to } : undefined;
 }
 
+/**
+ * A page span written the way people (and models quoting a citation) write one: 3 as a
+ * number, "3", "3-7", "3--7" (LaTeX), a typographic dash, "3 to 7", and any of those behind
+ * "p.", "pp.", "page" or "pages". Everything is reduced to "3" or "3-7" and handed to
+ * `parsePageRange`, so the two parsers never disagree about what a span means; anything
+ * still not of that shape (a list, a word, page 0, a span that runs backwards) is refused.
+ */
+export function parseLoosePageRange(input: string | number): { from: number; to: number } | undefined {
+  if (typeof input === 'number') {
+    return Number.isInteger(input) && input > 0 ? { from: input, to: input } : undefined;
+  }
+  const normalised = input
+    .trim()
+    .replace(/^(?:pages?|pgs?|pp?)\.?\s*/i, '')
+    .replace(/\s+(?:to|through|thru)\s+/gi, '-')
+    // Hyphen, non-breaking hyphen, figure dash, en dash, em dash, horizontal bar, minus.
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/\.$/, '');
+  return parsePageRange(normalised);
+}
+
 /** What `pdfPagesToText` puts between two pages, and what `pageAtOffset` counts. */
 const PAGE_SEPARATOR = '\n\n';
 

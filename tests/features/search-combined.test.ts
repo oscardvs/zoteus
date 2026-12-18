@@ -13,6 +13,15 @@ import type { EmbeddingProvider } from '../../src/features/search/embeddings.js'
 import type { SearchIndex } from '../../src/features/search/backend.js';
 
 /**
+ * An empty index now answers with a keyword search of the library (`fallback:"keyword"`),
+ * which is one listing WITH the query's words. A build pages the library without them, so
+ * this is what "started no crawl" means now.
+ */
+function expectOnlyKeywordSearches(listItems: { mock: { calls: unknown[][] } }): void {
+  for (const call of listItems.mock.calls) expect(JSON.stringify(call)).toMatch(/"q":"/);
+}
+
+/**
  * Several libraries indexed side by side, and one search over more than one of them.
  *
  * The invariant underneath everything here: one store holds ONE library's rows, so a
@@ -461,11 +470,12 @@ describe('zotero_semantic_search across several libraries', () => {
 
     const res = await semanticSearch.handler({ q: 'kalman', library_type: 'group', library_id: 4523 }, ctx);
 
-    expect(res.isError).toBe(true);
+    expect(res.isError).toBeUndefined();
+    expect((res.structuredContent as any)?.fallback).toBe('keyword');
     expect(res.content[0]!.text).toContain(
       'Run zotero_index action:"build" library_type:"group" library_id:4523 first',
     );
-    expect(web.listItems).not.toHaveBeenCalled();
+    expectOnlyKeywordSearches(web.listItems as any);
     expect(await indexes.exists('group:4523')).toBe(false);
     expect(search.isEmpty).toBe(true);
     expect(search.buildStatus().library).toBeUndefined();

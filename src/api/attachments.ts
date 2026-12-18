@@ -52,6 +52,15 @@ export interface UploadBytesOptions {
   url?: string;
   /** Modification time in ms since the epoch; defaults to now for in-memory bytes. */
   mtime?: number;
+  /**
+   * Told the new attachment's key the moment the item exists, before any byte is sent.
+   *
+   * The item is created first and the bytes follow, so a failure in between (a 413 when the
+   * owner's storage is full, a refused upload) leaves an attachment item with no file. A
+   * caller that wants to remove that item again needs its key, and the thrown error does not
+   * carry one; this is how it learns it without every other caller changing.
+   */
+  onCreated?: (key: string) => void;
 }
 
 export interface UploadResult {
@@ -94,6 +103,7 @@ export async function uploadAttachmentBytes(
     throw new Error(`Failed to create attachment item: ${JSON.stringify(created.failed)}`);
   }
   const key = created.successful[0]!.key;
+  opts.onCreated?.(key);
 
   // Step 2: request upload authorization.
   const auth = await web.requestUpload(lib, key, { md5, filename, filesize: bytes.byteLength, mtime });

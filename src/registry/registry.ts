@@ -188,11 +188,42 @@ export interface ToolDefinition<R extends AnyToolHandlerResult = ToolHandlerResu
   outputSchema?: ZodTypeAny;
   annotations?: ToolAnnotations;
   deferLoading?: boolean;
+  /**
+   * Client-specific metadata advertised on the tool descriptor in tools/list, passed to the
+   * SDK untouched. ChatGPT reads `openai/fileParams` here: the arguments it names receive a
+   * file the user uploaded in the chat, as `{download_url, file_id, ...}`, which is the only
+   * way such a file can reach a server that cannot see the user's disk.
+   */
+  _meta?: Record<string, unknown>;
   handler: (args: any, ctx: ToolContext) => Promise<R>;
 }
 
 /** A tool of either result shape: what the registry, the catalog and the codex take. */
 export type AnyToolDefinition = ToolDefinition<AnyToolHandlerResult>;
+
+/**
+ * Why a tool reported failure by returning (`isError: true`) rather than throwing: a short
+ * code such as `no_attachment`, recorded with the call in the log line and the usage log.
+ * Until this, every returned failure was recorded as plain `tool_error`, so the operator
+ * could see that a tool failed and never why. A symbol, so it never reaches the wire
+ * (JSON drops symbol keys) and never collides with a result field.
+ */
+export const FAILURE_KIND = Symbol('zoteus.failureKind');
+
+/**
+ * Tag a returned failure with its cause (see FAILURE_KIND). The code is a fixed word chosen
+ * by the tool, never text from the library, because it is logged.
+ */
+export function withFailureKind<R extends AnyToolHandlerResult>(result: R, kind: string): R {
+  (result as unknown as Record<symbol, unknown>)[FAILURE_KIND] = kind;
+  return result;
+}
+
+function failureKindOf(result: AnyToolHandlerResult | undefined): string | undefined {
+  if (!result?.isError) return undefined;
+  const kind = (result as unknown as Record<symbol, unknown>)[FAILURE_KIND];
+  return typeof kind === 'string' && /^[a-z0-9_]{1,40}$/.test(kind) ? `tool_error:${kind}` : 'tool_error';
+}
 
 /**
  * Build a successful result. The data is mirrored into a text content block (as
@@ -589,6 +620,8 @@ export function registerAllTools(
         inputSchema: closedArgumentSchema(def.inputSchema),
         outputSchema: def.outputSchema,
         annotations: { title: def.title, openWorldHint: true, ...def.annotations },
+        // Only when a tool declares one, so every other descriptor stays byte-for-byte as it was.
+        ...(def._meta ? { _meta: def._meta } : {}),
       },
       async (args: unknown, extra?: ToolCallExtra) => {
         // Resolved inside the handler, not at registration: with a deferred context this
@@ -606,7 +639,7 @@ export function registerAllTools(
           const result = await def.handler(args, ctx);
           // A tool may report failure by returning rather than throwing, and those are
           // failures for anyone reading the numbers later.
-          observe(ctx, def, args, extra, started, result?.isError ? 'tool_error' : undefined);
+          observe(ctx, def, args, extra, started, failureKindOf(result));
           return result;
         } catch (err) {
           const message =
