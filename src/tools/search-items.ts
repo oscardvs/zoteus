@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { provenance } from './common-output.js';
 import type { ToolDefinition } from '../registry/registry.js';
 import { libraryArgs } from './common-args.js';
-import { okLibraryContent, optionalLibrary } from '../registry/registry.js';
+import { okLibraryContent, optionalLibrary, withFailureKind } from '../registry/registry.js';
 import { refuseUnknownCollection } from './collection-guard.js';
+import { itemsByKey, type ReadItems } from '../router/search-parents.js';
 import type { QuickSearchMode } from '../api/web-client.js';
 import { itemTitle } from '../api/item-title.js';
 
@@ -16,7 +17,25 @@ export function creatorSummary(creators: Array<{ lastName?: string; name?: strin
   return `${names[0]} et al.`;
 }
 
-function project(item: any, detailed: boolean): Record<string, unknown> {
+// Only the displayed page needs enriching. Reuse any parent already on it and
+// keep the child key usable even if a separate metadata request fails.
+async function pageParents(rows: any[], read: ReadItems, includeTrashed?: boolean) {
+  const known = new Map<string, any>(rows.map((i) => [i.key ?? i.data?.key, i]));
+  const works = new Set<string>();
+  const attachments = new Set<string>();
+  for (const row of rows) {
+    const d = row.data ?? row;
+    if (!d.parentItem || known.has(d.parentItem)) continue;
+    (d.itemType === 'annotation' ? attachments : works).add(d.parentItem);
+  }
+  const parents = await itemsByKey([...works], read, { top: true, includeTrashed });
+  const files = await itemsByKey([...attachments], read, { itemType: 'attachment', includeTrashed });
+  for (const [key, parent] of parents) known.set(key, parent);
+  for (const [key, file] of files) known.set(key, file);
+  return known;
+}
+
+function project(item: any, detailed: boolean, parents: Map<string, any>): Record<string, unknown> {
   const d = item.data ?? item;
   const base: Record<string, unknown> = {
     key: item.key ?? d.key,
@@ -25,6 +44,16 @@ function project(item: any, detailed: boolean): Record<string, unknown> {
     creatorSummary: creatorSummary(d.creators),
     date: d.date,
   };
+  if (d.parentItem) {
+    base.parentKey = d.parentItem;
+    const parent = parents.get(d.parentItem);
+    if (parent) {
+      const fields = parent.data ?? parent;
+      base.parentTitle = itemTitle(fields) ?? '(untitled)';
+      base.parentCreatorSummary = creatorSummary(fields.creators);
+      base.parentDate = fields.date;
+    }
+  }
   if (detailed) {
     base.version = item.version ?? d.version;
     base.tags = (d.tags ?? []).map((t: any) => t.tag);
@@ -39,7 +68,11 @@ const searchItems: ToolDefinition = {
   name: 'zotero_search_items',
   title: 'Search Zotero items',
   description:
-    'Search or list items in a Zotero library or collection. Quick search via `q` (`qmode`: titleCreatorYear=default, matches title/creator/year only; fields=every item field, tags, notes and annotations, but not attachment full text, fast even on a miss; everything=fields plus attachment full text, slow on a large library). For presence checks ("is X in my library?"): a default-mode `q` that matches nothing retries in `fields`, then in `everything` if that is empty too, so terms in other fields or only inside PDF text don\'t false-negative; pin `qmode` explicitly to disable. To check a report number, ISBN, archive ID or other non-title field without scanning full text, use `fields`. The cloud Web API has no `fields` mode, so there it runs as `everything`, which on the cloud does not reach every field (a DOI is not matched); the response\'s `qmode` says which ran. An empty `everything` result is reported as strong-but-not-conclusive, since un-indexed/scanned/un-synced PDFs aren\'t full-text searchable. Also supports boolean `itemType` filters (use `||` for OR, repeat or `&&` for AND, leading `-` to negate, e.g. "journalArticle || book", "-attachment"), boolean `tag` filters (same syntax; escape a literal leading hyphen as "\\-"), `since` (version) for incremental queries, `sort`/`direction`, and `limit`/`start` paging. Set `response_format` to "detailed" to also return technical fields (version, tags, collections, DOI, url) needed before chaining a write; the default "concise" returns high-signal projections (key, itemType, title, creators, date). Reads are served from the fast desktop local API when available, otherwise the cloud Web API. Returns `totalResults` so you can tell when to page rather than assuming you saw everything. For conceptual/"papers about X" queries by meaning rather than exact fields, use zotero_semantic_search instead.',
+    'Search or list items in a Zotero library or collection. Child hits include `parentKey`, `parentTitle`, `parentCreatorSummary` and `parentDate` when available. `top:true` excludes child items and can drop full-text matches found only in PDFs. Use `collapseToParents:true` instead to count, sort and page by work. ' +
+    'Quick search via `q` retries an empty title/creator/year search in `fields` (all fields, tags, notes and annotations), then in `everything` (also indexed attachment text, slower). Set `qmode` explicitly to disable retries. ' +
+    'On desktop use `fields` for report numbers, ISBNs or archive IDs. The cloud Web API substitutes `everything`, which can miss fields such as DOI. The response reports which mode ran. Scanned or unindexed PDFs can be missed even in `everything`. ' +
+    'Use `||` for OR, `&&` for AND and a leading `-` to negate an itemType or tag, e.g. "journalArticle || book" or "-attachment". Escape a literal leading hyphen in a tag as "\\-". ' +
+    'Use `since` for incremental queries, `sort` and `direction` for ordering, and `start` and `limit` to page through `totalResults`. The default concise format returns key, type, title, creator summary and date. Choose response_format "detailed" for version, tags, collections, DOI and URL before a write. Reads from the desktop local API when available, otherwise the cloud Web API. For conceptual queries by meaning, use zotero_semantic_search.',
   inputSchema: {
     q: z.string().optional().describe('Quick/full-text search string.'),
     qmode: z
@@ -56,7 +89,10 @@ const searchItems: ToolDefinition = {
       .describe(
         'Restrict to a collection by key. A key this library does not have is refused, never answered with the whole library.',
       ),
-    top: z.boolean().optional().describe('Only top-level items (exclude child notes/attachments).'),
+    top: z.boolean().optional().describe('Only top-level items. Excludes child notes and attachments, including PDF-only matches.'),
+    collapseToParents: z.boolean().optional().describe(
+      'Return each matching work once, including works found through children. Filters apply to hits. Sort, start, limit and totalResults apply to works. Reads all matching keys. Omit top:true.',
+    ),
     since: z.number().int().optional().describe('Return items modified after this library version.'),
     includeTrashed: z.boolean().optional().describe('Also return items in the trash (default false).'),
     sort: z
@@ -82,6 +118,10 @@ const searchItems: ToolDefinition = {
               title: z.string().optional().describe('Item title, or "(untitled)".'),
               creatorSummary: z.string().optional().describe('Short creator line, e.g. "Kalman & Bucy" or "Smith et al.".'),
               date: z.string().optional().describe('Date as Zotero stores it, e.g. "2019-04" or "1960".'),
+              parentKey: z.string().optional().describe('Immediate parent key of a child hit. For an annotation this is the attachment.'),
+              parentTitle: z.string().optional().describe('Title of the parent when available.'),
+              parentCreatorSummary: z.string().optional().describe('Short creator line of the parent.'),
+              parentDate: z.string().optional().describe('Date on the parent record.'),
               version: z.number().optional().describe('Item version, needed before a write (response_format:"detailed" only).'),
               tags: z.array(z.string()).optional().describe('Tag names (response_format:"detailed" only).'),
               collections: z.array(z.string()).optional().describe('Collection keys the item is in (response_format:"detailed" only).'),
@@ -102,6 +142,13 @@ const searchItems: ToolDefinition = {
     .passthrough(),
   annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   handler: async (args, ctx) => {
+    if (args.top && args.collapseToParents) {
+      const text = 'Use top:true to exclude child hits or collapseToParents:true to include them under their work. Choose one.';
+      return withFailureKind(
+        { isError: true, content: [{ type: 'text', text }] },
+        'conflicting_search_options',
+      );
+    }
     const detailed = args.response_format === 'detailed';
     const library = optionalLibrary(args, ctx);
     // A collection key the library does not have would otherwise be answered with the whole
@@ -121,6 +168,7 @@ const searchItems: ToolDefinition = {
       tag: args.tag,
       collectionKey: args.collectionKey,
       top: args.top,
+      collapseToParents: args.collapseToParents,
       since: args.since,
       includeTrashed: args.includeTrashed,
       sort: args.sort,
@@ -142,9 +190,13 @@ const searchItems: ToolDefinition = {
     // even on a miss, where `everything` scans the whole full-text index: 0.30 s against
     // 30.1 s for the same miss on a 10,000-item desktop library (#127). The cloud has no
     // `fields`, so there the first retry already runs as `everything` and is the last.
-    // An explicit `qmode` is always respected.
+    // A grouped search counts the entire set on every page, so a zero total
+    // means the same retry is needed even when paging through a broadened query.
     const broadened =
-      Boolean(args.q) && args.qmode === undefined && !args.start && result.totalResults === 0;
+      Boolean(args.q) &&
+      args.qmode === undefined &&
+      (!args.start || args.collapseToParents === true) &&
+      result.totalResults === 0;
     if (broadened) {
       result = await ctx.router.searchItems({ ...baseQuery, qmode: 'fields' });
       effectiveQmode = result.qmode ?? 'fields';
@@ -154,11 +206,17 @@ const searchItems: ToolDefinition = {
       }
     }
 
-    const items = result.data.map((i) => project(i, detailed));
+    const parents = await pageParents(
+      result.data,
+      // A metadata failure only affects this batch. The summary flags any gaps.
+      (query) => ctx.router.searchItems({ ...query, library }).catch(() => ({ data: [] })),
+      args.includeTrashed,
+    );
+    const items = result.data.map((i) => project(i, detailed, parents));
     const shown = items.length;
     const more =
       result.totalResults > shown + (args.start ?? 0)
-        ? ' More available — narrow with q/tag/itemType or page with start.'
+        ? ' More available. Narrow with q/tag/itemType or page with start.'
         : '';
 
     let summary: string;
@@ -172,6 +230,9 @@ const searchItems: ToolDefinition = {
         `No title/author/year match; found ${result.totalResults} full-text match(es) ` +
         `(searched all fields, notes & attachment text); showing ${shown}.` +
         more;
+    } else if (args.top && effectiveQmode === 'everything' && result.totalResults === 0) {
+      summary =
+        'No top-level matches. top:true can exclude PDF-only hits. Replace it with collapseToParents:true to include those works.';
     } else if (effectiveQmode === 'fields' && result.totalResults === 0) {
       summary =
         'No match in any field, tag, note or annotation. Attachment full text was not searched; ' +
@@ -185,6 +246,11 @@ const searchItems: ToolDefinition = {
         'conclusive evidence of absence.';
     } else {
       summary = `Found ${result.totalResults} item(s); showing ${shown}.` + more;
+    }
+
+    if (args.collapseToParents && result.totalResults) summary += ' Counted once per work.';
+    if (items.some((i) => i.parentKey && !i.parentTitle)) {
+      summary += ' Some parent details were unavailable.';
     }
 
     if (args.qmode === 'fields' && effectiveQmode === 'everything') {

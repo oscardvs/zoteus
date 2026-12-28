@@ -311,7 +311,7 @@ export class LocalApiClient {
    * on a 1302-item library, every attachment key came back in 7 ms where the same 363
    * attachments as JSON took 4.4 s, because the desktop resolves storage paths per
    * attachment. That gap is what makes it affordable for `top` to be resolved key-side
-   * (see LibraryRouter.topLevelItemsOfType) instead of by reading every candidate item.
+   * (see LibraryRouter.topLevelSearch) instead of by reading every candidate item.
    *
    * Neither API caps a `format=keys` response the way it caps a page of items, so a
    * request with no `limit` answers with the whole set.

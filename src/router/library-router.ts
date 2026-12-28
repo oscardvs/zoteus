@@ -11,6 +11,7 @@ import type {
 } from '../api/web-client.js';
 import type { LocalApiClient, SyncObjectType } from '../api/local-client.js';
 import type { VersionBackend } from '../features/search/backend.js';
+import { itemsByKey, matchingWorks } from './search-parents.js';
 import { PendingCloudWrites, type PendingWrite } from './pending-writes.js';
 import { normalizeItemKeyParam, normalizeItemKeys } from '../api/item-keys.js';
 
@@ -46,12 +47,6 @@ function outsideTrash(read: any[]): any[] {
   };
   return read.filter((c) => !trashed(c));
 }
-
-/**
- * Keys per `?itemKey=` request. Both APIs cap that list at 50, so a full page of 100
- * results is two requests rather than one refusal.
- */
-const ITEM_KEY_BATCH = 50;
 
 /** The page size a caller that named no `limit` gets, matching zotero_search_items. */
 const DEFAULT_PAGE = 25;
@@ -320,8 +315,8 @@ export class LibraryRouter {
     return this.web.itemVersions(lib, rest);
   }
 
-  async searchItems(query: ItemQuery & ReadOpts = {}): Promise<ListResult> {
-    const { library, backend, ...rest } = query;
+  async searchItems(query: ItemQuery & ReadOpts & { collapseToParents?: boolean } = {}): Promise<ListResult> {
+    const { library, backend, collapseToParents, ...rest } = query;
     const lib = library ?? this.defaultLibrary();
     // The cloud refuses `qmode=fields` with a 400 ("Invalid 'qmode' value", measured
     // 2026-12-06), so a library it serves is searched in `everything`, the closest mode it
@@ -340,9 +335,16 @@ export class LibraryRouter {
       // (#128), so it is refused here, before any request.
       ...(rest.itemKey !== undefined ? { itemKey: normalizeItemKeyParam(rest.itemKey) } : {}),
     };
+    if (collapseToParents) {
+      // Without a filter every work already matches in its own right.
+      if (q.q || q.tag || q.itemType || q.itemKey || q.collectionKey || q.since) {
+        return this.topLevelSearch(lib, backend, q, true);
+      }
+      q.top = true;
+    }
     // `top` combined with an `itemType` filter is a shape neither API answers the way the
     // tool promises, so Zoteus works it out itself (#79).
-    if (q.top && q.itemType) return this.topLevelItemsOfType(lib, backend, q);
+    if (q.top && q.itemType) return this.topLevelSearch(lib, backend, q);
     if (await this.route(lib, backend)) {
       // So is `top` with a `tag` filter, on the desktop alone: it runs the tag as a
       // sub-search that ignores `top` (the cause of #79 again), so tagged child notes came
@@ -350,13 +352,16 @@ export class LibraryRouter {
       // answered 34 on the desktop, 17 of them child notes, where the cloud answered the
       // 17 top-level items that carry the tag. The cloud is right about tags, so only the
       // desktop pays the key intersection.
-      if (q.top && q.tag) return this.topLevelItemsOfType(lib, 'local', q);
+      if (q.top && q.tag) return this.topLevelSearch(lib, 'local', q);
       return this.local!.listItems(q, lib);
     }
     return this.web.listItems(lib, q);
   }
 
   /**
+   * Both modes use the same two key sets. `collapseToParents` resolves child
+   * matches to works. `top` keeps only hits that are themselves top-level.
+   *
    * `top: true` together with an `itemType` filter, resolved by Zoteus rather than by the
    * API, because neither API answers that combination the way `top` is documented
    * ("Only top-level items"). Measured on 2026-09-12 against a 1302-item library held by
@@ -392,10 +397,11 @@ export class LibraryRouter {
    * because keys are cheap (see `listItemKeys`); reading every candidate item instead
    * would have cost seconds per search on attachments alone.
    */
-  private async topLevelItemsOfType(
+  private async topLevelSearch(
     lib: LibraryRef,
     backend: VersionBackend | undefined,
     q: ItemQuery,
+    collapse = false,
   ): Promise<ListResult> {
     const useLocal = await this.route(lib, backend);
     const keysOf = (query: ItemQuery) =>
@@ -404,38 +410,35 @@ export class LibraryRouter {
       useLocal ? this.local!.listItems(query, lib) : this.web.listItems(lib, query);
 
     const { top: _top, limit, start, ...filters } = q;
-    // The second read is deliberately filter-free apart from `includeTrashed`: it is the
-    // library's top-level key set, the fact the APIs get right, and the filters are
-    // already accounted for by the first read. Giving it the `itemType` back would walk
-    // straight into the bug this method exists to route around.
+    // Filters apply to the original hits only. For collapse, use Zotero's own
+    // order of the works, even when only their attachments matched.
     const [matching, topLevel] = await Promise.all([
       keysOf({ ...filters, top: false }),
-      keysOf({ top: true, includeTrashed: filters.includeTrashed }),
+      keysOf({
+        top: true,
+        includeTrashed: filters.includeTrashed,
+        ...(collapse ? { sort: filters.sort, direction: filters.direction } : {}),
+      }),
     ]);
-    const isTopLevel = new Set(topLevel.keys);
-    const hits = matching.keys.filter((key) => isTopLevel.has(key));
+    let hits: string[];
+    if (collapse) {
+      if (matching.keys.length < matching.totalResults || topLevel.keys.length < topLevel.totalResults) {
+        throw new Error('Zotero returned an incomplete key list. Retry or omit collapseToParents to see individual hits.');
+      }
+      hits = await matchingWorks(matching.keys, topLevel.keys, itemsOf, filters.includeTrashed);
+    } else {
+      const isTopLevel = new Set(topLevel.keys);
+      hits = matching.keys.filter((key) => isTopLevel.has(key));
+    }
 
     const from = start ?? 0;
     const wanted = hits.slice(from, from + (limit ?? DEFAULT_PAGE));
-    const fetched = new Map<string, any>();
-    for (let i = 0; i < wanted.length; i += ITEM_KEY_BATCH) {
-      const batch = wanted.slice(i, i + ITEM_KEY_BATCH);
-      // `top: true` matters on the desktop, whose `?itemKey=` on plain /items answers with
-      // the named items AND every descendant they have (77 items for three keys, measured);
-      // on /items/top it is exactly the keys asked for. Every key here is top-level by
-      // construction, so nothing the caller should see is filtered out by asking that way.
-      // `includeTrashed` has to ride along: both APIs leave a trashed item out of a keyed
-      // read without it (the cloud answered 1 of 2 keys for `/items/top?itemKey=<trashed>,
-      // <live>` and 2 with it, in the 2026-10-01 stress test), so the trashed matches the
-      // key sets above counted would otherwise vanish from the page they were counted for.
-      // The desktop leaves them out even with it, which LocalApiClient works around.
-      const page = await itemsOf({
-        itemKey: batch.join(','),
-        top: true,
-        limit: batch.length,
-        includeTrashed: filters.includeTrashed,
-      });
-      for (const item of page.data) if (item?.key) fetched.set(item.key, item);
+    const fetched = await itemsByKey(wanted, itemsOf, {
+      top: true,
+      includeTrashed: filters.includeTrashed,
+    });
+    if (collapse && fetched.size < wanted.length) {
+      throw new Error('Zotero did not return every work on this page. Retry the search to refresh the results.');
     }
 
     return {

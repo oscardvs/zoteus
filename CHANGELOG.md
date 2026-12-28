@@ -4,6 +4,14 @@ All notable changes to Zoteus are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Identify the work behind a full-text match.** `zotero_search_items` now shows
+  the parent key, title, creator summary and date alongside child hits in both
+  response formats. Use `collapseToParents:true` to count, sort and page by work.
+  `top:true` still excludes child hits and can miss a term found only inside a PDF.
+
 ## [1.28.0] - 2026-12-18
 
 ### Added

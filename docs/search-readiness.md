@@ -27,6 +27,27 @@ The default build cap is **5,000 items**. When PDF-body indexing is enabled, the
 
 Ask before building: "Show the current caps and whether this build will use a paid embedding API. Start with metadata and my notes, then let me choose whether to include PDF bodies." Larger coverage takes more time, storage and potentially API spend. No universal duration estimate fits every library.
 
+## Find the newest works matching a phrase in PDF text
+
+Use `zotero_search_items` with `qmode:"everything"` to search text Zotero has already indexed. This works without building a Zoteus index.
+
+```json
+{
+  "q": "navigation",
+  "qmode": "everything",
+  "collapseToParents": true,
+  "sort": "date",
+  "direction": "desc",
+  "limit": 25
+}
+```
+
+If two PDFs from the same magazine issue match, the issue appears once, sorted by its publication date. Filters apply to the original hits. `totalResults`, `start` and `limit` count works. Grouping reads all matching keys, so a broad search can take longer. A standalone PDF counts as its own work.
+
+To open the exact file that matched, omit `collapseToParents`. Each child keeps its own `key` and includes `parentKey`, plus `parentTitle`, `parentCreatorSummary` and `parentDate` when available. Pass the file key to `zotero_get_fulltext`. For an annotation the immediate parent is the attachment.
+
+Use `top:true` only when you want to exclude child hits. It can drop matches found only in PDF text and cannot be combined with `collapseToParents:true`.
+
 ## Set up search by meaning locally
 
 The desktop bundle includes keyword search and PDF reading. It does **not** include the large local embedding dependency. Selecting `local` alone does not install it.
