@@ -118,6 +118,9 @@ const searchItems: ToolDefinition = {
               title: z.string().optional().describe('Item title, or "(untitled)".'),
               creatorSummary: z.string().optional().describe('Short creator line, e.g. "Kalman & Bucy" or "Smith et al.".'),
               date: z.string().optional().describe('Date as Zotero stores it, e.g. "2019-04" or "1960".'),
+              matchedAttachmentKeys: z.array(z.string()).optional().describe(
+                'Attachment hits grouped under this work. Pass one key to zotero_get_fulltext to read that file.',
+              ),
               parentKey: z.string().optional().describe('Immediate parent key of a child hit. For an annotation this is the attachment.'),
               parentTitle: z.string().optional().describe('Title of the parent when available.'),
               parentCreatorSummary: z.string().optional().describe('Short creator line of the parent.'),
@@ -132,6 +135,9 @@ const searchItems: ToolDefinition = {
         )
         .describe('The page of matching items, projected: concise by default, with the technical fields when response_format is "detailed".'),
       totalResults: z.number().describe('Matches in the whole result set, not just this page; page with start/limit while it is larger.'),
+      unresolvedHits: z.number().optional().describe(
+        'Child hits that could not be assigned to works. When present, totalResults counts only the resolved works.',
+      ),
       libraryVersion: z.number().optional().describe("The library's Last-Modified-Version when the search ran."),
       qmode: z
         .string()
@@ -212,7 +218,12 @@ const searchItems: ToolDefinition = {
       (query) => ctx.router.searchItems({ ...query, library }).catch(() => ({ data: [] })),
       args.includeTrashed,
     );
-    const items = result.data.map((i) => project(i, detailed, parents));
+    const items = result.data.map((row) => {
+      const item = project(row, detailed, parents);
+      const keys = result.matchedAttachmentKeys?.get(row.key ?? row.data?.key);
+      if (keys?.length) item.matchedAttachmentKeys = keys;
+      return item;
+    });
     const shown = items.length;
     const more =
       result.totalResults > shown + (args.start ?? 0)
@@ -231,8 +242,7 @@ const searchItems: ToolDefinition = {
         `(searched all fields, notes & attachment text); showing ${shown}.` +
         more;
     } else if (args.top && effectiveQmode === 'everything' && result.totalResults === 0) {
-      summary =
-        'No top-level matches. top:true can exclude PDF-only hits. Replace it with collapseToParents:true to include those works.';
+      summary = 'No top-level matches.';
     } else if (effectiveQmode === 'fields' && result.totalResults === 0) {
       summary =
         'No match in any field, tag, note or annotation. Attachment full text was not searched; ' +
@@ -248,6 +258,12 @@ const searchItems: ToolDefinition = {
       summary = `Found ${result.totalResults} item(s); showing ${shown}.` + more;
     }
 
+    if (args.top && effectiveQmode === 'everything') {
+      summary += ' top:true can exclude PDF-only hits. Replace it with collapseToParents:true to include those works.';
+    }
+    if (result.unresolvedHits) {
+      summary += ` Zotero could not identify the work for ${result.unresolvedHits} hit(s). The total may be incomplete. Omit collapseToParents to see individual hits.`;
+    }
     if (args.collapseToParents && result.totalResults) summary += ' Counted once per work.';
     if (items.some((i) => i.parentKey && !i.parentTitle)) {
       summary += ' Some parent details were unavailable.';
@@ -264,6 +280,7 @@ const searchItems: ToolDefinition = {
       {
         items,
         totalResults: result.totalResults,
+        ...(result.unresolvedHits && { unresolvedHits: result.unresolvedHits }),
         libraryVersion: result.lastModifiedVersion,
         qmode: effectiveQmode,
         broadened,

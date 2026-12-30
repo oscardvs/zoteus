@@ -30,9 +30,17 @@ const annotation = { key: 'ZZZZZZZZ', data: { itemType: 'annotation', parentItem
 
 // Zotero supplies its own top-level sort order. Keyed reads deliberately return the
 // opposite order. The search filters would exclude the parents if sent a second time.
-function fixture(matches: any[], top = [recent, old, standalone], local = true) {
+function fixture(
+  matches: any[],
+  top = [recent, old, standalone],
+  local = true,
+  trashed: any[] = [],
+) {
+  const trashKeys = vi.fn(async () => trashed.map((item) => item.key));
+  const live = top.filter((i) => !trashed.includes(i));
   const catalogue = [...new Map([...matches, ...top, pdf].map((i) => [i.key, i])).values()];
   function select(q: ItemQuery) {
+    const visible = q.includeTrashed ? top : live;
     if (q.itemKey) {
       expect(q.q).toBeUndefined();
       expect(q.collectionKey).toBeUndefined();
@@ -40,13 +48,13 @@ function fixture(matches: any[], top = [recent, old, standalone], local = true) 
       expect(q.since).toBeUndefined();
       const names = q.itemKey.split(',');
       expect(names.length).toBeLessThanOrEqual(50);
-      return (q.top ? top : catalogue)
+      return (q.top ? visible : catalogue)
         .filter(
           (i) => names.includes(i.key) && (!q.itemType || q.itemType.includes(i.data.itemType)),
         )
         .reverse();
     }
-    if (q.top) return q.q ? [] : top;
+    if (q.top) return q.q ? [] : visible;
     return q.qmode === 'everything' ? matches : [];
   }
   const listItems = vi.fn(async (q: ItemQuery, lib: LibraryRef) => {
@@ -67,7 +75,7 @@ function fixture(matches: any[], top = [recent, old, standalone], local = true) 
   const router = new LibraryRouter({
     config: loadConfig({}),
     capabilities: { localApi: local, localGroupIds: [45] } as any,
-    local: { listItems, listItemKeys } as any,
+    local: { listItems, listItemKeys, trashKeys } as any,
     web: {
       listItems: (lib: LibraryRef, q: ItemQuery) => listItems(q, lib),
       listItemKeys: (lib: LibraryRef, q: ItemQuery) => listItemKeys(q, lib),
@@ -77,7 +85,7 @@ function fixture(matches: any[], top = [recent, old, standalone], local = true) 
     searchItems.handler({ library_id: 45, q: 'navigation', qmode: 'everything', ...args }, {
       router,
     } as any);
-  return { run, listItems, listItemKeys };
+  return { run, listItems, listItemKeys, trashKeys };
 }
 
 describe('child hits in zotero_search_items', () => {
@@ -145,6 +153,70 @@ describe('child hits in zotero_search_items', () => {
     expect(result.content?.[0]?.text).toMatch(/collapseToParents/);
     expect(listItems).toHaveBeenCalledTimes(1);
   });
+
+  it('warns when top hides possible PDF hits even if one work matched', async () => {
+    const { run, listItems } = fixture([old]);
+    listItems.mockResolvedValueOnce({ data: [old], totalResults: 1, lastModifiedVersion: 42 });
+    const res = await run({ top: true });
+    expect(res.structuredContent?.totalResults).toBe(1);
+    expect(res.content[0]?.text).toMatch(/top:true.*collapseToParents:true/);
+    expect(listItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps 17 matching PDF keys on one work through paging, without note or annotation keys', async () => {
+    const files = Array.from('ABCDEFGHIJKLMNPQR', (c) => attachment(c + 'PPPPPPP', old.key));
+    const { run, trashKeys } = fixture([...files, old, note, annotation]);
+    const opts = { collapseToParents: true, limit: 1 };
+    const first = await run(opts);
+    expect(first.structuredContent).toMatchObject({
+      totalResults: 2,
+      items: [{ key: recent.key }],
+    });
+    expect((first.structuredContent?.items as any[])[0]).not.toHaveProperty(
+      'matchedAttachmentKeys',
+    );
+    const page = await run({ ...opts, start: 1 });
+    expect(page.structuredContent).toMatchObject({
+      totalResults: 2,
+      items: [{ key: old.key, matchedAttachmentKeys: files.map((i) => i.key) }],
+    });
+    expect(trashKeys).not.toHaveBeenCalled();
+  });
+
+  it('excludes a hit under a trashed work and restores it only with includeTrashed', async () => {
+    const { run, trashKeys } = fixture([pdf, note], [recent, old], true, [old]);
+    const res = await run({ collapseToParents: true });
+    expect(res.structuredContent).toMatchObject({ totalResults: 1, items: [{ key: recent.key }] });
+    expect(res.structuredContent).not.toHaveProperty('unresolvedHits');
+    expect(trashKeys).toHaveBeenCalledWith(group);
+    const all = await run({ collapseToParents: true, includeTrashed: true });
+    expect(all.structuredContent).toMatchObject({
+      totalResults: 2,
+      items: [{ key: recent.key }, { key: old.key, matchedAttachmentKeys: [pdf.key] }],
+    });
+    expect(trashKeys).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns zero works when the only hit is confirmed in the trash', async () => {
+    const { run } = fixture([pdf], [], true, [pdf]);
+    const res = await run({ collapseToParents: true });
+    expect(res.structuredContent).toMatchObject({ totalResults: 0, items: [] });
+    expect(res.structuredContent).not.toHaveProperty('unresolvedHits');
+  });
+
+  it.each([true, false])(
+    'keeps resolvable works and flags incomplete totals (local=%s)',
+    async (local) => {
+      const { run } = fixture([pdf, note, second], [recent], local);
+      const res = await run({ collapseToParents: true });
+      expect(res.structuredContent).toMatchObject({
+        totalResults: 1,
+        unresolvedHits: 2,
+        items: [{ key: recent.key }],
+      });
+      expect(res.content[0]?.text).toMatch(/incomplete/i);
+    },
+  );
 
   it('explains conflicting options before searching', async () => {
     const { run, listItems } = fixture([pdf]);

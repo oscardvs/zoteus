@@ -469,7 +469,7 @@ export class LocalApiClient {
   }
 
   /** The keys /items/trash lists: trashed items, and the children of trashed parents. */
-  private async trashKeys(lib?: LibraryRef): Promise<string[]> {
+  async trashKeys(lib?: LibraryRef): Promise<string[]> {
     const { text } = await this.getRawResponse(
       `${localLibraryPrefix(lib)}/items/trash`,
       this.buildQuery({ format: 'keys' }),

@@ -44,7 +44,9 @@ Use `zotero_search_items` with `qmode:"everything"` to search text Zotero has al
 
 If two PDFs from the same magazine issue match, the issue appears once, sorted by its publication date. Filters apply to the original hits. `totalResults`, `start` and `limit` count works. Grouping reads all matching keys, so a broad search can take longer. A standalone PDF counts as its own work.
 
-To open the exact file that matched, omit `collapseToParents`. Each child keeps its own `key` and includes `parentKey`, plus `parentTitle`, `parentCreatorSummary` and `parentDate` when available. Pass the file key to `zotero_get_fulltext`. For an annotation the immediate parent is the attachment.
+To open one of the files Zotero returned under a work, pass a key from `matchedAttachmentKeys` to `zotero_get_fulltext`. This list includes attachment hits only. Use `query` to check the passage in that file. Omit `collapseToParents` to see each hit separately, with its own `key` and the parent's `parentKey`, `parentTitle`, `parentCreatorSummary` and `parentDate` when available. For an annotation the immediate parent is the attachment.
+
+Grouped results exclude works in the trash unless you set `includeTrashed:true`. If Zotero cannot identify the work behind some hits, `unresolvedHits` reports how many. The other works are still shown and `totalResults` counts only those works. If no work can be identified, repeat the search without grouping to inspect individual hits.
 
 Use `top:true` only when you want to exclude child hits. It can drop matches found only in PDF text and cannot be combined with `collapseToParents:true`.
 

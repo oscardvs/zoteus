@@ -11,7 +11,7 @@ import type {
 } from '../api/web-client.js';
 import type { LocalApiClient, SyncObjectType } from '../api/local-client.js';
 import type { VersionBackend } from '../features/search/backend.js';
-import { itemsByKey, matchingWorks } from './search-parents.js';
+import { itemsByKey, matchingWorks, type ItemSearchResult } from './search-parents.js';
 import { PendingCloudWrites, type PendingWrite } from './pending-writes.js';
 import { normalizeItemKeyParam, normalizeItemKeys } from '../api/item-keys.js';
 
@@ -315,7 +315,7 @@ export class LibraryRouter {
     return this.web.itemVersions(lib, rest);
   }
 
-  async searchItems(query: ItemQuery & ReadOpts & { collapseToParents?: boolean } = {}): Promise<ListResult> {
+  async searchItems(query: ItemQuery & ReadOpts & { collapseToParents?: boolean } = {}): Promise<ItemSearchResult> {
     const { library, backend, collapseToParents, ...rest } = query;
     const lib = library ?? this.defaultLibrary();
     // The cloud refuses `qmode=fields` with a 400 ("Invalid 'qmode' value", measured
@@ -391,7 +391,7 @@ export class LibraryRouter {
    * and the ordinary `top` listing that the search index and zotero_tag_audit page
    * through is left exactly as it was.
    *
-   * `totalResults` is EXACT, not an estimate and not the API's inflated count: the whole
+   * `totalResults` counts the resolved works. Unresolved hits are reported separately. The whole
    * key set is intersected before anything is sliced, so the number the tool reports and
    * the pages it hands out come from one and the same list. That is affordable only
    * because keys are cheap (see `listItemKeys`); reading every candidate item instead
@@ -402,7 +402,7 @@ export class LibraryRouter {
     backend: VersionBackend | undefined,
     q: ItemQuery,
     collapse = false,
-  ): Promise<ListResult> {
+  ): Promise<ItemSearchResult> {
     const useLocal = await this.route(lib, backend);
     const keysOf = (query: ItemQuery) =>
       useLocal ? this.local!.listItemKeys(query, lib) : this.web.listItemKeys(lib, query);
@@ -421,11 +421,19 @@ export class LibraryRouter {
       }),
     ]);
     let hits: string[];
+    let grouped: Awaited<ReturnType<typeof matchingWorks>> | undefined;
     if (collapse) {
       if (matching.keys.length < matching.totalResults || topLevel.keys.length < topLevel.totalResults) {
         throw new Error('Zotero returned an incomplete key list. Retry or omit collapseToParents to see individual hits.');
       }
-      hits = await matchingWorks(matching.keys, topLevel.keys, itemsOf, filters.includeTrashed);
+      grouped = await matchingWorks(
+        matching.keys,
+        topLevel.keys,
+        itemsOf,
+        filters.includeTrashed,
+        useLocal ? () => this.local!.trashKeys(lib) : undefined,
+      );
+      hits = grouped.keys;
     } else {
       const isTopLevel = new Set(topLevel.keys);
       hits = matching.keys.filter((key) => isTopLevel.has(key));
@@ -447,6 +455,8 @@ export class LibraryRouter {
       data: wanted.map((key) => fetched.get(key)).filter(Boolean),
       totalResults: hits.length,
       lastModifiedVersion: matching.lastModifiedVersion,
+      ...(grouped && { matchedAttachmentKeys: grouped.matchedAttachmentKeys }),
+      ...(grouped?.unresolvedHits && { unresolvedHits: grouped.unresolvedHits }),
     };
   }
 

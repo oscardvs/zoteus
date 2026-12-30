@@ -3,6 +3,13 @@ import type { ItemQuery, ListResult } from '../api/web-client.js';
 export type ReadItems = (query: ItemQuery) => Promise<Pick<ListResult, 'data'>>;
 const ITEM_KEY_BATCH = 50;
 
+export interface ItemSearchResult extends ListResult {
+  /** Direct attachment hits by work, only for a grouped search. */
+  matchedAttachmentKeys?: Map<string, string[]>;
+  /** Hits whose work could not be established, excluding confirmed trash. */
+  unresolvedHits?: number;
+}
+
 /**
  * A keyed desktop read can return descendants too. Ask for top-level items or
  * constrain the type so that a PDF's annotations cannot crowd it off the page.
@@ -35,7 +42,8 @@ export async function matchingWorks(
   sortedTop: string[],
   read: ReadItems,
   includeTrashed?: boolean,
-): Promise<string[]> {
+  readTrash?: () => Promise<string[]>,
+) {
   const top = new Set(sortedTop);
   const works = new Set(matches);
   const children = matches.filter((key) => !top.has(key));
@@ -57,16 +65,39 @@ export async function matchingWorks(
     itemType: 'attachment',
     includeTrashed,
   });
+  const matchedAttachmentKeys = new Map<string, string[]>();
+  let trash: Set<string> | undefined;
+  let unresolvedHits = 0;
   for (const key of children) {
-    let parent = parentOf(direct.get(key) ?? annotations.get(key));
-    if (parent && !top.has(parent))
-      parent = parentOf(direct.get(parent) ?? attachments.get(parent));
-    if (!parent || !top.has(parent)) {
-      throw new Error(
-        'Zotero did not return every parent needed to count works. Retry the search or omit collapseToParents to see the individual hits.',
-      );
+    const hit = direct.get(key);
+    const immediate = parentOf(hit ?? annotations.get(key));
+    const work =
+      immediate && !top.has(immediate)
+        ? parentOf(direct.get(immediate) ?? attachments.get(immediate))
+        : immediate;
+    if (!work || !top.has(work)) {
+      // The unfiltered search and a keyed lookup can disagree about a child.
+      // Check trash only on that path. An absent key alone does not prove deletion.
+      if (!includeTrashed && readTrash && !trash) {
+        trash = new Set(await readTrash().catch(() => []));
+      }
+      if (trash?.has(key) || (immediate && trash?.has(immediate)) || (work && trash?.has(work)))
+        continue;
+      unresolvedHits++;
+      continue;
     }
-    works.add(parent);
+    works.add(work);
+    if ((hit?.data ?? hit)?.itemType === 'attachment') {
+      const keys = matchedAttachmentKeys.get(work);
+      if (keys) keys.push(key);
+      else matchedAttachmentKeys.set(work, [key]);
+    }
   }
-  return sortedTop.filter((key) => works.has(key));
+  const keys = sortedTop.filter((key) => works.has(key));
+  if (unresolvedHits && !keys.length) {
+    throw new Error(
+      'Zotero could not resolve any matching work. Retry the search or omit collapseToParents to see the individual hits.',
+    );
+  }
+  return { keys, matchedAttachmentKeys, unresolvedHits };
 }

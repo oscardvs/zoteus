@@ -10,7 +10,9 @@ All notable changes to Zoteus are documented here. The format is based on
 - **Identify the work behind a full-text match.** `zotero_search_items` now shows
   the parent key, title, creator summary and date alongside child hits in both
   response formats. Use `collapseToParents:true` to count, sort and page by work.
-  `top:true` still excludes child hits and can miss a term found only inside a PDF.
+  Grouped results list the matching files in `matchedAttachmentKeys` and flag
+  unresolved hits without dropping the other works. Full-text searches with
+  `top:true` warn that PDF-only hits can be excluded even when some works match.
 
 ## [1.28.0] - 2026-12-18
 
