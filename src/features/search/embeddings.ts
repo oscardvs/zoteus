@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import type { ZoteusConfig } from '../../config.js';
+import { isUnset } from '../../lib/env.js';
 import type { Logger } from '../../lib/logger.js';
 import { DEFAULT_EMBED_BATCH_SIZE, DEFAULT_EMBED_MAX_RETRIES } from './limits.js';
 import { localEmbedBatchNotice, localEmbedBatchSize } from './electron.js';
@@ -1548,23 +1549,22 @@ export function createEmbeddingProvider(config: ZoteusConfig, logger?: Logger): 
     case 'off':
       return { provider: null, configured: 'off' };
     case 'openai':
-      if (!process.env.OPENAI_API_KEY) {
-        const unavailable =
-          'OPENAI_API_KEY is unset. No vectors are produced; keyword (BM25) search still works. ' +
-          'Set the key, or pick another ZOTEUS_EMBEDDINGS provider.';
-        logger?.warn(`ZOTEUS_EMBEDDINGS=openai but OPENAI_API_KEY is unset; using keyword-only search.`);
-        return { provider: null, configured: 'openai', unavailable };
+    case 'gemini': {
+      const configured = config.embeddings;
+      const variable = configured === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY';
+      const key = process.env[variable]?.trim();
+      // Claude Desktop can pass an unexpanded user_config reference for a blank field.
+      if (!key || isUnset(key)) {
+        const field = configured === 'openai' ? 'OpenAI API Key' : 'Gemini API Key';
+        const remedy = config.dist === 'mcpb'
+          ? `Enter the key in "${field}" in the extension's Configure screen and restart Claude Desktop.`
+          : 'Set the key, or pick another ZOTEUS_EMBEDDINGS provider.';
+        const unavailable = `${variable} is unset. Keyword (BM25) search still works without vectors. ${remedy}`;
+        logger?.warn(`ZOTEUS_EMBEDDINGS=${configured} but ${variable} is unset. Using keyword-only search.`);
+        return { provider: null, configured, unavailable };
       }
-      return { provider: new ApiEmbeddingProvider('openai', process.env.OPENAI_API_KEY, api), configured: 'openai' };
-    case 'gemini':
-      if (!process.env.GEMINI_API_KEY) {
-        const unavailable =
-          'GEMINI_API_KEY is unset. No vectors are produced; keyword (BM25) search still works. ' +
-          'Set the key, or pick another ZOTEUS_EMBEDDINGS provider.';
-        logger?.warn(`ZOTEUS_EMBEDDINGS=gemini but GEMINI_API_KEY is unset; using keyword-only search.`);
-        return { provider: null, configured: 'gemini', unavailable };
-      }
-      return { provider: new ApiEmbeddingProvider('gemini', process.env.GEMINI_API_KEY, api), configured: 'gemini' };
+      return { provider: new ApiEmbeddingProvider(configured, key, api), configured };
+    }
     case 'ollama': {
       // Returned unconditionally, with no preflight, and that is the deliberate part: the
       // only honest test of an Ollama daemon is an HTTP request, this function is

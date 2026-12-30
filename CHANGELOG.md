@@ -4,6 +4,13 @@ All notable changes to Zoteus are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Embedding API keys in Claude Desktop (#146).** The extension now has optional
+  sensitive fields for OpenAI and Gemini. Select a provider and enter its key
+  in **Configure**. Leaving the key blank keeps keyword search available.
+
 ## [1.28.0] - 2026-12-18
 
 ### Added
